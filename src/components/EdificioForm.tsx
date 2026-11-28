@@ -43,7 +43,16 @@ export function NuovoEdificio({ citta, ai, onCrea }: { citta: Citta; ai: boolean
 export function ModificaEdificio({ p, citta, onSalva, onAnnulla, onElimina }: { p: Progetto; citta: Citta; onSalva: (p: Progetto) => void; onAnnulla: () => void; onElimina: () => void }) {
   const [x, setX] = useState<Progetto>(p);
   const [stileAperto, setStileAperto] = useState(false);
-  const setTappa = (i: number, v: Partial<Progetto["tappe"][number]>) => setX({ ...x, tappe: x.tappe.map((t, k) => (k === i ? { ...t, ...v } : t)) });
+  // cambiare il testo di una tappa la rende dell'utente: la rianalisi non la tocca più
+  const setTappa = (i: number, v: Partial<Progetto["tappe"][number]>) => setX({
+    ...x,
+    tappe: x.tappe.map((t, k) => {
+      if (k !== i) return t;
+      const n = { ...t, ...v };
+      if (v.t !== undefined && v.t !== t.t) delete n.origine;
+      return n;
+    }),
+  });
   const sposta = (i: number, d: number) => {
     const j = i + d;
     if (j < 0 || j >= x.tappe.length) return;

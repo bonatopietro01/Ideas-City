@@ -4,18 +4,19 @@
 import { useEffect, useRef, useState } from "react";
 import type { Vista } from "./city-scene";
 import type { ScenaMondo } from "./world-scene";
-import { creaCitta, eliminaCitta, unisci } from "@/lib/mondo";
+import { importaJson } from "@/lib/import-legacy";
+import { creaCitta, eliminaCitta, nuovoId, unisci } from "@/lib/mondo";
 import { punteggio } from "@/lib/score";
 import { AMBITI, STILI } from "@/lib/stili";
 import { Ambito, Mondo, Stile } from "@/lib/types";
 import { BadgeAmbito, Modale, SceltaAmbito, SceltaStile } from "./ui";
 import { Riepilogo } from "./Riepilogo";
 
-export function MondoView({ mondo, onMondo, onApri, onImporta, ai, iniziale }: {
+export function MondoView({ mondo, onMondo, onApri, onCollega, ai, iniziale }: {
   mondo: Mondo;
   onMondo: (m: Mondo) => void;
   onApri: (id: string) => void;
-  onImporta: () => void;
+  onCollega: () => void;
   ai: boolean;
   /** città da cui si torna: la camera vola di nuovo su di lei */
   iniziale?: string;
@@ -25,6 +26,8 @@ export function MondoView({ mondo, onMondo, onApri, onImporta, ai, iniziale }: {
   const [nuova, setNuova] = useState<null | { nome: string; ambito: Ambito; stile: Stile }>(null);
   const [daEliminare, setDaEliminare] = useState<string | null>(null);
   const [riepilogo, setRiepilogo] = useState(false);
+  const [avvisoEsporta, setAvvisoEsporta] = useState(false);
+  const [ripristino, setRipristino] = useState<{ tipo: "ok" | "errore"; testo: string } | null>(null);
   const [sel, setSel] = useState<string | null>(() => (iniziale && mondo.citta.some((c) => c.id === iniziale) ? iniziale : null));
   const [arrivata, setArrivata] = useState<string | null>(null);
 
@@ -95,10 +98,10 @@ export function MondoView({ mondo, onMondo, onApri, onImporta, ai, iniziale }: {
     if (sel && !mondo.citta.some((c) => c.id === sel)) setSel(null);
   }, [mondo, sel]);
 
-  const modaleAperta = !!nuova || !!daEliminare || riepilogo;
+  const modaleAperta = !!nuova || !!daEliminare || riepilogo || avvisoEsporta;
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
-      // anche la modale Importa (aperta da page.tsx) gestisce Escape da sola
+      // anche la modale "Collega un progetto" (aperta da page.tsx) gestisce Escape da sola
       if (e.key !== "Escape" || modaleAperta || !selRef.current || document.querySelector(".velo")) return;
       setSel(null);
       scena.current?.vistaMondo();
@@ -107,13 +110,41 @@ export function MondoView({ mondo, onMondo, onApri, onImporta, ai, iniziale }: {
     return () => window.removeEventListener("keydown", k);
   }, [modaleAperta]);
 
+  // il file esportato contiene i percorsi delle cartelle collegate: prima lo si dice
+  const conPercorsi = mondo.citta.filter((c) => c.origine).map((c) => c.origine!.percorso);
   function esporta() {
+    setAvvisoEsporta(false);
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([JSON.stringify(mondo, null, 2)], { type: "application/json" }));
     a.download = "aideacity-mondo.json";
     a.click();
     URL.revokeObjectURL(a.href);
   }
+
+  async function ripristina(f: File) {
+    setRipristino(null);
+    try {
+      const c = importaJson(JSON.parse(await f.text()));
+      if (!c.length) throw new Error("Il file non contiene città.");
+      // un id già presente (o ripetuto nel file) ne riceve uno nuovo: elimina/aggiorna toccano una sola città
+      const usati = new Set(mondo.citta.map((x) => x.id));
+      const nuove = c.map((x) => {
+        const id = usati.has(x.id) ? nuovoId("c") : x.id;
+        usati.add(id);
+        return id === x.id ? x : { ...x, id };
+      });
+      onMondo({ ...mondo, citta: [...mondo.citta, ...nuove] });
+      setRipristino({ tipo: "ok", testo: c.length === 1 ? `Ripristinata la città ${c[0].nome}.` : `Ripristinate ${c.length} città.` });
+    } catch (e) {
+      setRipristino({ tipo: "errore", testo: `Ripristino non riuscito: ${e instanceof SyntaxError ? "il file non è un JSON valido." : (e as Error).message}` });
+    }
+  }
+  const sceltaFile = (
+    <label className="btn">
+      <input type="file" accept="application/json,.json" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) ripristina(f); }} />
+      Ripristina da file .json
+    </label>
+  );
 
   return (
     <div className={`mondo${mondo.citta.length ? "" : " vuoto"}`}>
@@ -130,10 +161,17 @@ export function MondoView({ mondo, onMondo, onApri, onImporta, ai, iniziale }: {
         </div>
         <div className="azioni-riga">
           <button className="btn" type="button" onClick={() => setRiepilogo(true)} disabled={!mondo.citta.length}>Riepilogo</button>
-          <button className="btn" type="button" onClick={esporta} disabled={!mondo.citta.length}>Esporta</button>
+          <button className="btn" type="button" onClick={() => (conPercorsi.length ? setAvvisoEsporta(true) : esporta())} disabled={!mondo.citta.length}>Esporta</button>
+          {sceltaFile}
           <button className="btn" type="button" onClick={() => setNuova({ nome: "", ambito: "personale", stile: "campagna" })}>Nuova città</button>
-          <button className="btn primario" type="button" onClick={onImporta}>Importa second brain</button>
+          <button className="btn primario" type="button" onClick={onCollega}>Collega un progetto</button>
         </div>
+        {ripristino && (
+          <div className={`${ripristino.tipo === "ok" ? "ok-box" : "errore-box"} mondo-messaggio`} role={ripristino.tipo === "ok" ? "status" : "alert"}>
+            {ripristino.testo}
+            <button className="chiudi" type="button" aria-label="Chiudi messaggio" onClick={() => setRipristino(null)}>×</button>
+          </div>
+        )}
       </header>
 
       {scelte.length > 0 && (
@@ -158,7 +196,8 @@ export function MondoView({ mondo, onMondo, onApri, onImporta, ai, iniziale }: {
       {mondo.citta.length === 0 ? (
         <div className="nessuna">
           <p>Non hai ancora nessuna città.</p>
-          <button className="btn primario" type="button" onClick={onImporta}>Importa il tuo second brain</button>
+          <button className="btn primario" type="button" onClick={onCollega}>Collega un progetto</button>
+          <p className="nota">Scegli la cartella di un progetto: le sue feature diventano palazzi. Puoi anche creare una città vuota o ripristinarne una da un file .json.</p>
         </div>
       ) : (
         <aside className="mondo-lista" aria-label="Le tue città">
@@ -221,6 +260,20 @@ export function MondoView({ mondo, onMondo, onApri, onImporta, ai, iniziale }: {
             <div className="azioni-riga">
               <button className="btn" type="button" onClick={() => setDaEliminare(null)}>Annulla</button>
               <button className="btn pericolo" type="button" onClick={() => { onMondo(eliminaCitta(mondo, daEliminare)); setScelte((s) => s.filter((x) => x !== daEliminare)); setDaEliminare(null); }}>Elimina</button>
+            </div>
+          </div>
+        </Modale>
+      )}
+
+      {avvisoEsporta && (
+        <Modale titolo="Esporta il mondo" onChiudi={() => setAvvisoEsporta(false)}>
+          <div className="modulo">
+            <p>Il file contiene anche i percorsi delle cartelle collegate su questo computer:</p>
+            <ul className="avvisi">{conPercorsi.map((p) => <li key={p}><code className="percorso">{p}</code></li>)}</ul>
+            <p className="nota">Condividilo solo con chi può vedere questi percorsi.</p>
+            <div className="azioni-riga">
+              <button className="btn" type="button" onClick={() => setAvvisoEsporta(false)}>Annulla</button>
+              <button className="btn primario" type="button" onClick={esporta}>Esporta</button>
             </div>
           </div>
         </Modale>

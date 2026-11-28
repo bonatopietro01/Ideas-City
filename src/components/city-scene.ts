@@ -5,7 +5,8 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { DefStile, STILI } from "@/lib/stili";
 import { Citta, LIVELLI, LIVELLI_ATTIVITA, Progetto, Stile } from "@/lib/types";
-import { FH, layoutCitta, zoneCitta } from "./city-layout";
+import { FH, collegamentiCitta, layoutCitta, zoneCitta } from "./city-layout";
+import { creaCollegamenti } from "./collegamenti-scene";
 import { BUDGET, creaKit, creaRng, generaPaesaggio, hashSeme, mobile } from "./landscape";
 
 export interface Vista { pos: [number, number, number]; target: [number, number, number] }
@@ -321,20 +322,10 @@ export function creaScena(host: HTMLElement, citta: Citta, onClick: (id: string)
     });
   }
 
-  // --- strade tra progetti collegati
-  const fatti = new Set<string>();
-  const stradaMat = mat("#8a8f95");
-  for (const p of citta.progetti) for (const c of p.collegamenti) {
-    const k = [p.id, c].sort().join("|");
-    if (fatti.has(k) || !registro[c] || !registro[p.id]) continue;
-    fatti.add(k);
-    const a = registro[p.id].g.position, b = registro[c].g.position;
-    const s = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.04, a.distanceTo(b)), stradaMat);
-    s.rotation.y = Math.atan2(b.x - a.x, b.z - a.z);
-    s.position.set((a.x + b.x) / 2, 0.04, (a.z + b.z) / 2);
-    s.receiveShadow = true;
-    scene.add(s);
-  }
+  // --- collegamenti tra progetti (collegamenti-scene.ts): strade grigie come prima senza relazioni,
+  // forme tematiche per le relazioni dell'analisi; mai in `selezionabili`
+  const coll = creaCollegamenti(kit, collegamentiCitta(layout, citta), { riduci: RIDUCI, mobile: mobile() });
+  scene.add(coll.gruppo);
 
   // --- paesaggio (landscape.ts): ogni stile occupa uno spicchio intorno (fusione = paesaggi affiancati),
   // con boschi, catene innevate, laghi, fiumi e ponti; seme proprio, stabile al variare degli edifici
@@ -408,6 +399,7 @@ export function creaScena(host: HTMLElement, citta: Citta, onClick: (id: string)
       lampeggianti.forEach((l, i) => { l.visible = Math.sin(t * 3 + i) > -0.3; });
       avvisi.forEach((a, i) => { a.position.y = 1.8 + Math.sin(t * 2 + i) * 0.15; });
       paesaggio.aggiorna(t);
+      coll.aggiorna(t);
       if (ring.visible) (ring.material as THREE.MeshBasicMaterial).opacity = 0.6 + 0.35 * Math.sin(t * 3);
     }
     if (volo) {
@@ -433,6 +425,7 @@ export function creaScena(host: HTMLElement, citta: Citta, onClick: (id: string)
       window.removeEventListener("resize", resize);
       controls.dispose();
       paesaggio.dispose();
+      coll.dispose();
       scene.traverse((o) => {
         if (o instanceof THREE.Mesh || o instanceof THREE.Sprite) {
           o.geometry.dispose();

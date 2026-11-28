@@ -3,7 +3,8 @@ $progetto = Split-Path -Parent $PSScriptRoot
 $url = "http://localhost:3000"
 
 function Test-Acceso {
-  try { (Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 2).StatusCode -eq 200 } catch { $false }
+  # il server ascolta solo su 127.0.0.1: "localhost" su Windows risolve prima su ::1
+  try { (Invoke-WebRequest -Uri "http://127.0.0.1:3000" -UseBasicParsing -TimeoutSec 2).StatusCode -eq 200 } catch { $false }
 }
 
 if (-not (Test-Acceso)) {

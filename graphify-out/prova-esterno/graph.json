@@ -1,0 +1,6 @@
+{"directed":false,"multigraph":false,"graph":{},"nodes":[
+{"id":"a","label":"Nota A","community":0,"file_type":"document","source_file":"note/a.md"},
+{"id":"b","label":"Nota B","community":0,"file_type":"document","source_file":"note/b.md"},
+{"id":"c","label":"Nota C","community":1,"file_type":"document","source_file":"note/c.md"}],
+"links":[{"source":"a","target":"b","relation":"references","confidence":"EXTRACTED"},
+{"source":"b","target":"c","relation":"references","confidence":"INFERRED"}]}

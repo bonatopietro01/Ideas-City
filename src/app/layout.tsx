@@ -4,7 +4,7 @@ import "./mondo.css";
 
 export const metadata: Metadata = {
   title: "AIdeaCity",
-  description: "Trasforma il tuo second brain in una città delle idee da esplorare.",
+  description: "Trasforma i tuoi progetti in una città delle idee da esplorare.",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

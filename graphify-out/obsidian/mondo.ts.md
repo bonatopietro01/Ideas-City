@@ -1,0 +1,86 @@
+---
+source_file: "src/lib/mondo.ts"
+type: "code"
+community: "mondo.ts"
+location: "L1"
+tags:
+  - graphify/code
+  - graphify/EXTRACTED
+  - community/mondots
+---
+
+# mondo.ts
+
+## Connections
+- [[AMBITI]] - `imports` [EXTRACTED]
+- [[Ambito]] - `imports` [EXTRACTED]
+- [[AnalisiEdificio]] - `imports` [EXTRACTED]
+- [[Citta]] - `imports` [EXTRACTED]
+- [[CittaView.tsx]] - `imports_from` [EXTRACTED]
+- [[ELENCO_STILI]] - `imports` [EXTRACTED]
+- [[Evidenza]] - `imports` [EXTRACTED]
+- [[Gruppo]] - `contains` [EXTRACTED]
+- [[Idea]] - `imports` [EXTRACTED]
+- [[IdeaProposta]] - `imports` [EXTRACTED]
+- [[Lacuna]] - `imports` [EXTRACTED]
+- [[MAX_RIFIUTATE]] - `contains` [EXTRACTED]
+- [[Mondo]] - `imports` [EXTRACTED]
+- [[MondoView.tsx]] - `imports_from` [EXTRACTED]
+- [[OrigineCartella]] - `imports` [EXTRACTED]
+- [[PALETTE]] - `imports` [EXTRACTED]
+- [[Progetto]] - `imports` [EXTRACTED]
+- [[Proposta]] - `imports` [EXTRACTED]
+- [[PropostaView.tsx]] - `imports_from` [EXTRACTED]
+- [[Relazione]] - `imports` [EXTRACTED]
+- [[STATI_DEPLOY]] - `contains` [EXTRACTED]
+- [[STILI_ORDINE]] - `contains` [EXTRACTED]
+- [[StatoDeploy]] - `imports` [EXTRACTED]
+- [[Stile]] - `imports` [EXTRACTED]
+- [[TIPI_EVIDENZA_VALIDI]] - `contains` [EXTRACTED]
+- [[TIPI_LACUNA_VALIDI]] - `contains` [EXTRACTED]
+- [[Tappa]] - `imports` [EXTRACTED]
+- [[TipoEdificio]] - `imports` [EXTRACTED]
+- [[aggiornaCitta()]] - `contains` [EXTRACTED]
+- [[applicaIdee()]] - `contains` [EXTRACTED]
+- [[applicaProposta()]] - `contains` [EXTRACTED]
+- [[creaCitta()]] - `contains` [EXTRACTED]
+- [[dataIt()_1]] - `contains` [EXTRACTED]
+- [[deployValido()]] - `contains` [EXTRACTED]
+- [[eliminaCitta()]] - `contains` [EXTRACTED]
+- [[eliminaProgetto()]] - `contains` [EXTRACTED]
+- [[evidenzeValide()]] - `contains` [EXTRACTED]
+- [[filtraRelazioni()]] - `contains` [EXTRACTED]
+- [[ideeInPianiLocale()]] - `contains` [EXTRACTED]
+- [[import-legacy.ts]] - `imports_from` [EXTRACTED]
+- [[lacuneLocali()]] - `imports` [EXTRACTED]
+- [[lacuneValide()]] - `contains` [EXTRACTED]
+- [[livello05()]] - `contains` [EXTRACTED]
+- [[livelloAttivita()]] - `imports` [EXTRACTED]
+- [[normAnalisi()]] - `contains` [EXTRACTED]
+- [[normIdea()]] - `contains` [EXTRACTED]
+- [[normOrigine()]] - `contains` [EXTRACTED]
+- [[normTappa()]] - `contains` [EXTRACTED]
+- [[normTestoTappa()]] - `contains` [EXTRACTED]
+- [[normalizzaCitta()]] - `contains` [EXTRACTED]
+- [[normalizzaMondo()]] - `contains` [EXTRACTED]
+- [[normalizzaProgetto()]] - `contains` [EXTRACTED]
+- [[nuovoEdificio()_1]] - `contains` [EXTRACTED]
+- [[nuovoId()]] - `contains` [EXTRACTED]
+- [[ogg()]] - `contains` [EXTRACTED]
+- [[oggi()]] - `contains` [EXTRACTED]
+- [[page.tsx]] - `imports_from` [EXTRACTED]
+- [[parse-vault.ts]] - `re_exports` [EXTRACTED]
+- [[prompt-progetto.ts]] - `imports_from` [EXTRACTED]
+- [[relazioniValide()]] - `contains` [EXTRACTED]
+- [[rianalisi.ts]] - `imports_from` [EXTRACTED]
+- [[ricalcola()]] - `contains` [EXTRACTED]
+- [[rifiutateValide()]] - `contains` [EXTRACTED]
+- [[rimappaGruppo()]] - `contains` [EXTRACTED]
+- [[salvaProgetto()]] - `contains` [EXTRACTED]
+- [[stili.ts]] - `re_exports` [EXTRACTED]
+- [[str()]] - `contains` [EXTRACTED]
+- [[types.ts]] - `imports_from` [EXTRACTED]
+- [[unisci()]] - `contains` [EXTRACTED]
+- [[unisciLacune()]] - `contains` [EXTRACTED]
+
+#graphify/code #graphify/EXTRACTED #community/mondots

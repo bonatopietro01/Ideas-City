@@ -3,9 +3,13 @@
 
 export type StatoTappa = "fatto" | "parziale" | "dafare" | "chiarire";
 
+// Chi ha scritto la tappa: l'analisi della cartella o l'utente. Assente = "utente".
+export type OrigineTappa = "analisi" | "utente";
+
 export interface Tappa {
   t: string; // testo della tappa (= un piano dell'edificio)
   s: StatoTappa;
+  origine?: OrigineTappa;
 }
 
 export type TipoLacuna = "passo-mancante" | "da-chiarire" | "collegamento" | "fermo" | "rischio";
@@ -20,11 +24,53 @@ export interface Idea {
   testo: string;
   data: string; // YYYY-MM-DD
   usata: boolean; // già trasformata in piani
+  origine?: "agente"; // proposta dall'agente nella fase idee
+  motivo?: string; // perché l'agente la propone
+  fonti?: string[]; // file del progetto a cui si riferisce
 }
 
 export type Ambito = "lavoro" | "personale" | "artistico" | "tempo-libero";
 export type Stile = "citta" | "tech" | "mare" | "montagna" | "campagna" | "arte";
 export type TipoEdificio = "progetto" | "attivita";
+
+// ---------- analisi di una cartella di progetto (campi opzionali, versione 2) ----------
+export type StatoDeploy = "si" | "no" | "non-determinabile";
+export type TipoEvidenza = "config-deploy" | "workflow-deploy" | "url-dichiarato" | "test" | "todo" | "non-implementato" | "stub";
+
+export interface Evidenza {
+  id: string;
+  tipo: TipoEvidenza;
+  file: string; // percorso relativo alla cartella, con "/"
+  dettaglio: string; // al massimo 160 caratteri
+}
+
+// "Questo edificio usa `verso`"; peso = punti di contatto EXTRACTED nel grafo
+export interface Relazione {
+  verso: string;
+  peso: number;
+}
+
+export interface AnalisiEdificio {
+  genere: "feature" | "pagina";
+  mvp: boolean;
+  deploy: StatoDeploy;
+  evidenze: Evidenza[];
+  lacune: Lacuna[]; // lacune dell'analisi, conservate da ricalcola
+  base: { nome: string; breve: string; livello: Progetto["livello"]; prossimo: string }; // valori proposti dall'analisi
+  aggiornata: string; // ISO date-time
+  rifiutate?: string[]; // testi normalizzati delle tappe dell'analisi cancellate dall'utente: non ritornano alla rianalisi
+}
+
+export interface OrigineCartella {
+  tipo: "cartella";
+  percorso: string; // realpath assoluto
+  nome: string; // basename
+  analizzato: string; // ISO date-time
+  impronta?: string;
+  graphify?: string; // versione di Graphify
+  deploy?: StatoDeploy;
+  evidenze?: Evidenza[];
+}
 
 export interface Progetto {
   id: string;
@@ -44,6 +90,8 @@ export interface Progetto {
   fonti: string[];
   registro: string[];
   idee: Idea[];
+  relazioni?: Relazione[]; // sottoinsieme coerente di `collegamenti`
+  analisi?: AnalisiEdificio;
 }
 
 export interface Quartiere {
@@ -61,6 +109,7 @@ export interface Citta {
   quartieri: Quartiere[];
   progetti: Progetto[];
   analisi: "ai" | "locale" | "manuale";
+  origine?: OrigineCartella; // cartella di progetto collegata
 }
 
 export interface Mondo {
@@ -68,18 +117,36 @@ export interface Mondo {
   citta: Citta[];
 }
 
-export interface Nota {
-  path: string;
-  nome: string;
-  testo: string;
-}
-
-// Risultato di un'analisi prima che l'utente decida come dividerlo in città
+// Risultato di un'analisi prima che l'utente decida come dividerlo in città (non persistito)
 export interface Proposta {
   quartieri: Quartiere[];
   progetti: Progetto[];
   analisi: "ai" | "locale";
-  nomeVault: string;
+  nome: string;
+  origine?: OrigineCartella;
+  esclusi?: string[]; // id esclusi di default (extra-MVP)
+  rianalisi?: { cittaId: string; differenze: Differenza[]; abbinamenti: Record<string, string> };
+}
+
+// Una differenza tra la città e una nuova analisi della stessa cartella
+export interface Differenza {
+  id: string;
+  tipo: "nuovo" | "aggiornato" | "sparito";
+  edificio: string; // id nella proposta (nuovo) o nella città (aggiornato, sparito)
+  nome: string;
+  campi?: ("breve" | "fonti" | "livello" | "prossimo" | "deploy" | "lacune" | "tappe" | "collegamenti")[];
+  predefinita: boolean;
+}
+
+// Idea proposta dall'agente nella fase idee
+export interface IdeaProposta {
+  id: string;
+  edificio: string | null; // null = nuovo lotto
+  nomeNuovo: string;
+  quartiere: string;
+  testo: string;
+  motivo: string;
+  fonti: string[];
 }
 
 export const LIVELLI = [

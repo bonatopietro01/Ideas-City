@@ -61,24 +61,3 @@ export const STILI: Record<Stile, DefStile> = {
 
 export const ELENCO_AMBITI = Object.keys(AMBITI) as Ambito[];
 export const ELENCO_STILI = Object.keys(STILI) as Stile[];
-
-// Indovina l'ambito da un testo (nome cartella, tag, frontmatter)
-export function indovinaAmbito(testo: string): Ambito | null {
-  const t = testo.toLowerCase();
-  if (/lavor|work|job|carrier|azienda|business|client|progett|startup|uni|studio|ricerca/.test(t)) return "lavoro";
-  if (/arte|art|music|scritt|writing|poesi|disegn|pittur|foto|video|design|crea/.test(t)) return "artistico";
-  if (/hobby|sport|viagg|travel|libero|svago|palestra|gym|gioc|game|amici|mare|montagn|cucin/.test(t)) return "tempo-libero";
-  if (/personal|vita|life|salute|health|casa|home|famigli|diario|journal|abitudin|habit/.test(t)) return "personale";
-  return null;
-}
-
-// Suggerisce uno stile da hobby/lavoro descritti nel testo (mare, montagna…)
-export function indovinaStile(testo: string, ambito: Ambito): Stile {
-  const t = testo.toLowerCase();
-  if (/mare|surf|vela|nuot|spiaggia|barca|sub|kite/.test(t)) return "mare";
-  if (/montagn|sci|trekking|arrampic|escursion|neve|bici|mtb|hiking/.test(t)) return "montagna";
-  if (/orto|giardin|campagna|agricol|cucin|vino|animali|irrigaz/.test(t)) return "campagna";
-  if (/arte|music|pittur|foto|museo|scritt|teatro|cinema|design/.test(t)) return "arte";
-  if (/software|app|codice|coding|\bai\b|tech|digital|web|dati|startup/.test(t)) return "tech";
-  return AMBITI[ambito].stile;
-}

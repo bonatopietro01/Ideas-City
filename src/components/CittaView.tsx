@@ -2,17 +2,21 @@
 // Una città: scena 3D, scheda dell'edificio, idee che diventano piani, modifiche.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Scena, Vista } from "./city-scene";
-import { eliminaProgetto, ideeInPianiLocale, nuovoEdificio, nuovoId, oggi, ricalcola, salvaProgetto, aggiornaCitta } from "@/lib/mondo";
+import { applicaIdee, eliminaProgetto, ideeInPianiLocale, nuovoEdificio, nuovoId, oggi, ricalcola, salvaProgetto, aggiornaCitta, unisciLacune } from "@/lib/mondo";
 import { slug } from "@/lib/parse-vault";
+import { registraTappeRifiutate, riassociaOrigine } from "@/lib/rianalisi";
 import { punteggio } from "@/lib/score";
 import { AMBITI, ELENCO_STILI, STILI } from "@/lib/stili";
-import { Citta, LIVELLI, LIVELLI_ATTIVITA, Mondo, Progetto, STATI, StatoTappa, TIPI_LACUNA } from "@/lib/types";
+import { Citta, LIVELLI, LIVELLI_ATTIVITA, Mondo, Progetto, Proposta, STATI, StatoDeploy, StatoTappa, TIPI_LACUNA } from "@/lib/types";
 import { BadgeAmbito, Campione, Modale, SceltaAmbito } from "./ui";
 import { ModificaEdificio, NuovoEdificio } from "./EdificioForm";
 import { Riepilogo } from "./Riepilogo";
+import { CollegaProgetto } from "./CollegaProgetto";
+import type { StatoApp } from "./progetto-client";
 
 const CICLO: StatoTappa[] = ["dafare", "parziale", "fatto", "chiarire"];
 const dataIt = () => new Date().toLocaleDateString("it-IT");
+const DEPLOY: Record<StatoDeploy, string> = { si: "Sì", no: "No", "non-determinabile": "Non determinabile" };
 
 async function costruisciConAI(p: Progetto, c: Citta): Promise<{ p: Progetto; commento: string }> {
   const r = await fetch("/api/costruisci", {
@@ -26,9 +30,9 @@ async function costruisciConAI(p: Progetto, c: Citta): Promise<{ p: Progetto; co
   const q = ricalcola({
     ...p,
     breve: j.breve || p.breve,
-    tappe: j.tappe,
+    tappe: riassociaOrigine(p.tappe, j.tappe), // le tappe dell'analisi restano riconoscibili per la rianalisi
     prossimo: j.prossimo,
-    lacune: j.lacune,
+    lacune: unisciLacune(p.analisi?.lacune ?? [], j.lacune), // le lacune dell'analisi della cartella restano
     livello: p.tipo === "progetto" ? (Math.max(p.livello, Math.min(5, j.livello)) as Progetto["livello"]) : p.livello,
     idee: p.idee.map((i) => ({ ...i, usata: true })),
     registro: [...p.registro, `${dataIt()} · ${usate} idee costruite con AI`],
@@ -36,7 +40,16 @@ async function costruisciConAI(p: Progetto, c: Citta): Promise<{ p: Progetto; co
   return { p: q, commento: j.commento };
 }
 
-export function CittaView({ mondo, cittaId, onMondo, onIndietro, ai }: { mondo: Mondo; cittaId: string; onMondo: (m: Mondo) => void; onIndietro: () => void; ai: boolean }) {
+export function CittaView({ mondo, cittaId, onMondo, onIndietro, onProposta, stato }: {
+  mondo: Mondo;
+  cittaId: string;
+  onMondo: (m: Mondo) => void;
+  onIndietro: () => void;
+  /** proposta di rianalisi da mostrare in PropostaView */
+  onProposta: (p: Proposta) => void;
+  stato: StatoApp;
+}) {
+  const ai = stato.ai;
   const citta = mondo.citta.find((c) => c.id === cittaId)!;
   const host = useRef<HTMLDivElement>(null);
   const scena = useRef<Scena | null>(null);
@@ -47,6 +60,8 @@ export function CittaView({ mondo, cittaId, onMondo, onIndietro, ai }: { mondo: 
   const [modCitta, setModCitta] = useState(false);
   const [riepilogo, setRiepilogo] = useState(false);
   const [daEliminare, setDaEliminare] = useState<string | null>(null);
+  const [progetto, setProgetto] = useState<null | "rianalizza" | "idee">(null);
+  const [avvisoCitta, setAvvisoCitta] = useState<string | null>(null);
   const [idea, setIdea] = useState("");
   const [lavoro, setLavoro] = useState<string | null>(null);
   const [messaggio, setMessaggio] = useState<{ tipo: "ok" | "errore"; testo: string } | null>(null);
@@ -74,10 +89,10 @@ export function CittaView({ mondo, cittaId, onMondo, onIndietro, ai }: { mondo: 
   useEffect(() => { scena.current?.seleziona(sel); }, [sel]);
   const chiudi = useCallback(() => { setSel(null); setModifica(false); setMessaggio(null); }, []);
   useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape" && !nuovo && !modCitta && !riepilogo && !daEliminare) chiudi(); };
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape" && !nuovo && !modCitta && !riepilogo && !daEliminare && !progetto) chiudi(); };
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
-  }, [chiudi, nuovo, modCitta, riepilogo, daEliminare]);
+  }, [chiudi, nuovo, modCitta, riepilogo, daEliminare, progetto]);
 
   const salva = (p: Progetto) => onMondo(salvaProgetto(mondo, citta.id, p));
 
@@ -117,9 +132,21 @@ export function CittaView({ mondo, cittaId, onMondo, onIndietro, ai }: { mondo: 
           <div className="strumenti">
             <button className="mini" type="button" onClick={() => setRiepilogo(true)}>Riepilogo</button>
             <button className="mini" type="button" onClick={() => setModCitta(true)}>Modifica città</button>
+            {citta.origine && stato.cartelleLocali && (
+              <>
+                <button className="mini" type="button" onClick={() => setProgetto("rianalizza")} title={`Rianalizza la cartella ${citta.origine.nome}`}>Rianalizza</button>
+                <button className="mini" type="button" onClick={() => setProgetto("idee")}>Proponi idee</button>
+              </>
+            )}
             <button className="mini accento" type="button" onClick={() => setNuovo(true)}>+ Edificio</button>
           </div>
         </div>
+        {avvisoCitta && (
+          <div className="ok-box avviso-citta" role="status">
+            {avvisoCitta}
+            <button className="chiudi" type="button" aria-label="Chiudi messaggio" onClick={() => setAvvisoCitta(null)}>×</button>
+          </div>
+        )}
         <div className="chips" role="toolbar" aria-label="Vai a un edificio">
           {ordinati.map((x) => (
             <button key={x.id} className="chip" type="button" aria-pressed={sel === x.id} onClick={() => { setSel(x.id); setModifica(false); setMessaggio(null); }}>
@@ -145,13 +172,18 @@ export function CittaView({ mondo, cittaId, onMondo, onIndietro, ai }: { mondo: 
               p={p}
               citta={citta}
               onAnnulla={() => setModifica(false)}
-              onSalva={(q) => { salva(ricalcola(q, JSON.stringify(q.tappe) === JSON.stringify(p.tappe))); setModifica(false); }}
+              onSalva={(salvato) => {
+                const q = registraTappeRifiutate(p, salvato); // le tappe dell'analisi tolte dall'utente non ricompaiono alla rianalisi
+                salva(ricalcola(q, JSON.stringify(q.tappe) === JSON.stringify(p.tappe)));
+                setModifica(false);
+              }}
               onElimina={() => setDaEliminare(p.id)}
             />
           ) : (
             <>
               <div className="pill-riga">
-                <span className="pill">{p.tipo === "attivita" ? "Attività" : "Progetto"}</span>
+                <span className="pill">{p.analisi ? (p.analisi.genere === "pagina" ? "Pagina" : "Feature") : p.tipo === "attivita" ? "Attività" : "Progetto"}</span>
+                {p.analisi && <span className="pill">{p.analisi.mvp ? "MVP" : "Fuori MVP"}</span>}
                 <span className="pill">{qNome[p.quartiere] ?? "Quartiere"}</span>
                 <BadgeAmbito ambito={p.ambito} />
                 <span className="pill"><Campione stile={p.stile ?? citta.stili[0]} colore={p.colore} />{STILI[p.stile ?? citta.stili[0]].nome}{p.accento ? ` + ${STILI[p.accento].nome}` : ""}</span>
@@ -165,6 +197,16 @@ export function CittaView({ mondo, cittaId, onMondo, onIndietro, ai }: { mondo: 
                 <p className="nota">{scala[p.livello].desc}{p.livello < 5 ? ` Prossimo livello: ${scala[p.livello + 1].nome}.` : ""}</p>
               </div>
               <div className="sez"><h3>Prossimo passo</h3><div className="prossimo">{p.prossimo}</div></div>
+              {p.analisi && (
+                <div className="sez">
+                  <h3>Online · {DEPLOY[p.analisi.deploy]}</h3>
+                  {p.analisi.evidenze.length > 0 ? (
+                    <ul className="reg evidenze">{p.analisi.evidenze.map((ev) => <li key={ev.id}><code>{ev.file}</code> — {ev.dettaglio}</li>)}</ul>
+                  ) : (
+                    <p className="nota">Nessuna prova trovata nei file del progetto.</p>
+                  )}
+                </div>
+              )}
 
               <div className="sez idee">
                 <h3>Idee · {p.idee.filter((i) => !i.usata).length} da costruire</h3>
@@ -181,7 +223,7 @@ export function CittaView({ mondo, cittaId, onMondo, onIndietro, ai }: { mondo: 
                   <ul className="lista-idee">
                     {p.idee.map((i) => (
                       <li key={i.id} className={i.usata ? "usata" : ""}>
-                        <span>{i.testo}</span>
+                        <span>{i.testo}{i.motivo && <small className="motivo">{i.motivo}{i.fonti?.length ? ` · ${i.fonti.join(", ")}` : ""}</small>}</span>
                         <small>{i.usata ? "costruita" : i.data.split("-").reverse().join("/")}</small>
                         {!i.usata && <button className="icona" type="button" aria-label="Elimina idea" onClick={() => salva({ ...p, idee: p.idee.filter((x) => x.id !== i.id) })}>×</button>}
                       </li>
@@ -227,13 +269,20 @@ export function CittaView({ mondo, cittaId, onMondo, onIndietro, ai }: { mondo: 
                 <div className="sez">
                   <h3>Collegato a</h3>
                   <div className="collegati">
-                    {p.collegamenti.map((c) => perId[c] && (
-                      <button key={c} className="chip" type="button" onClick={() => setSel(c)}><i style={{ background: perId[c].colore }} />{perId[c].nome}</button>
-                    ))}
+                    {p.collegamenti.map((c) => {
+                      if (!perId[c]) return null;
+                      // peso = punti di contatto nel codice, nei due versi
+                      const peso = (p.relazioni?.find((r) => r.verso === c)?.peso ?? 0) + (perId[c].relazioni?.find((r) => r.verso === p.id)?.peso ?? 0);
+                      return (
+                        <button key={c} className="chip" type="button" onClick={() => setSel(c)} title={peso ? `${peso} punti di contatto nel codice` : undefined}>
+                          <i style={{ background: perId[c].colore }} />{perId[c].nome}{peso > 0 && <b>{peso}</b>}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               )}
-              {p.fonti.length > 0 && <div className="sez"><h3>Note</h3><ul className="reg">{p.fonti.map((f) => <li key={f}>{f}</li>)}</ul></div>}
+              {p.fonti.length > 0 && <div className="sez"><h3>File</h3><ul className="reg">{p.fonti.map((f) => <li key={f}>{f}</li>)}</ul></div>}
               {p.registro.length > 0 && <div className="sez"><h3>Registro</h3><ul className="reg">{p.registro.slice(-8).map((r, i) => <li key={i}>{r}</li>)}</ul></div>}
             </>
           )}
@@ -248,6 +297,7 @@ export function CittaView({ mondo, cittaId, onMondo, onIndietro, ai }: { mondo: 
           <div className="riga"><span className="sw impalc" />Impalcatura: da fare · rossa: da chiarire</div>
           <div className="riga"><span className="sw pallino" />Cartello rosso: cose che mancano</div>
           <div className="riga"><span className="sw lampadina" />Luce gialla: idee da costruire</div>
+          <div className="riga"><span className="sw ponte" />Ponti e passerelle: edifici che si usano nel codice (più larghi = più legami)</div>
           <div className="riga" style={{ color: "var(--muted)" }}>Palazzi = progetti, case con tetto = attività. Lo stile ({citta.stili.map((s) => STILI[s].nome).join(" + ")}) cambia case e paesaggio.</div>
         </div>
       )}
@@ -291,6 +341,20 @@ export function CittaView({ mondo, cittaId, onMondo, onIndietro, ai }: { mondo: 
       )}
 
       {riepilogo && <Riepilogo citta={[citta]} ai={ai} onChiudi={() => setRiepilogo(false)} />}
+
+      {progetto && (
+        <CollegaProgetto
+          stato={stato}
+          modo={{ tipo: progetto, citta }}
+          onChiudi={() => setProgetto(null)}
+          onProposta={(prop) => { setProgetto(null); onProposta(prop); }}
+          onIdee={(idee) => {
+            setProgetto(null);
+            onMondo(applicaIdee(mondo, citta.id, idee));
+            setAvvisoCitta(idee.length === 1 ? "Aggiunta 1 idea: la trovi nella scheda dell'edificio." : `Aggiunte ${idee.length} idee: le trovi nelle schede degli edifici.`);
+          }}
+        />
+      )}
     </div>
   );
 }
