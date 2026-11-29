@@ -1,33 +1,26 @@
-// Passo 2 di "Collega un progetto": esegue Graphify code-only sulla cartella validata e restituisce
-// il riassunto deterministico che verrà inviato a Claude (con l'impronta da ripassare ad analizza/idee).
+// Costruisce il grafo della città (Graphify per i progetti, lettura deterministica dei .md per documenti e attività)
+// e lo scrive in graphify-out/aideacity/ (contratto P1 §5.3). Restituisce EsitoCostruzione.
 import { NextResponse } from "next/server";
-import { RichiestaPercorso } from "@/lib/progetto";
-import { ErroreProgetto, leggiRichiesta, rispostaErrore } from "@/lib/server/errori";
-import { eseguiGraphify, trovaGraphify } from "@/lib/server/graphify";
+import { z } from "zod";
+import { controllaTipoAttivo, leggiRichiesta, rispostaErrore } from "@/lib/server/errori";
+import { costruisciGrafoCitta, SchemaTipoCitta } from "@/lib/server/grafo-citta";
 import { richiediLocale } from "@/lib/server/locale";
-import { validaPercorso } from "@/lib/server/percorso";
-import { preparaProgetto } from "@/lib/server/progetto-grafo";
+import { validaOrigine } from "@/lib/server/percorso";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
+const Richiesta = z.object({ percorso: z.string().min(1).max(1024), tipo: SchemaTipoCitta });
+
 export async function POST(req: Request) {
   try {
     richiediLocale(req, "POST");
-    const { percorso } = await leggiRichiesta(req, RichiestaPercorso);
-    const { reale } = await validaPercorso(percorso, { signal: req.signal });
-    if (!(await trovaGraphify())) {
-      throw new ErroreProgetto("graphify-assente", "Graphify non è installato o non è nel PATH: segui i prerequisiti e riprova.");
-    }
-
-    const esito = await eseguiGraphify(reale, { signal: req.signal });
-    if (!esito.ok) {
-      throw new ErroreProgetto(esito.codice, esito.messaggio, esito.stderrCoda ? { stderr: esito.stderrCoda } : undefined);
-    }
-
-    const prep = await preparaProgetto(reale, { signal: req.signal });
-    return NextResponse.json({ impronta: prep.impronta, riassunto: prep.riassunto, invio: prep.invio, durataMs: esito.durataMs });
+    const { percorso, tipo } = await leggiRichiesta(req, Richiesta);
+    controllaTipoAttivo(tipo);
+    const v = await validaOrigine(percorso, { tipo, signal: req.signal });
+    const esito = await costruisciGrafoCitta(v, tipo, { signal: req.signal });
+    return NextResponse.json({ ...esito, avvisi: [...v.avvisi, ...esito.avvisi] });
   } catch (e) {
     return rispostaErrore(e);
   }

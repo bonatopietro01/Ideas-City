@@ -1,76 +1,85 @@
 "use client";
-// Una città: scena 3D, scheda dell'edificio, idee che diventano piani, modifiche.
+// Una città: scena 3D, scheda del palazzo, contesto, grafo, idee e aggiornamento dalla cartella.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Scena, Vista } from "./city-scene";
-import { applicaIdee, eliminaProgetto, ideeInPianiLocale, nuovoEdificio, nuovoId, oggi, ricalcola, salvaProgetto, aggiornaCitta, unisciLacune } from "@/lib/mondo";
-import { slug } from "@/lib/parse-vault";
-import { registraTappeRifiutate, riassociaOrigine } from "@/lib/rianalisi";
+import { aggiornaCitta, aggiornaOrigine as aggiornaOrigineCitta, aggiungiIdeaCitta, deduciTipo, nascondiProgetto, salvaProgetto } from "@/lib/mondo";
+import { milestonePerPalazzo, promptPiano, risolviPalazzo } from "@/lib/contesto";
+import { cittaInPausa } from "@/lib/funzioni";
+import { pianoCitta } from "@/lib/piano";
+import { applicaRianalisi, confrontaRianalisi } from "@/lib/rianalisi";
 import { punteggio } from "@/lib/score";
 import { AMBITI, ELENCO_STILI, STILI } from "@/lib/stili";
-import { Citta, LIVELLI, LIVELLI_ATTIVITA, Mondo, Progetto, Proposta, STATI, StatoDeploy, StatoTappa, TIPI_LACUNA } from "@/lib/types";
+import { Citta, LIVELLI, LIVELLI_ATTIVITA, Mondo, Progetto, Proposta, STATI, StatoDeploy, TIPI_LACUNA } from "@/lib/types";
 import { BadgeAmbito, Campione, Modale, SceltaAmbito } from "./ui";
-import { ModificaEdificio, NuovoEdificio } from "./EdificioForm";
+import { ModificaEdificio } from "./EdificioForm";
 import { Riepilogo } from "./Riepilogo";
-import { CollegaProgetto } from "./CollegaProgetto";
-import type { StatoApp } from "./progetto-client";
+import { PannelloContesto, statoContesto } from "./PannelloContesto";
+import { VistaGrafo } from "./VistaGrafo";
+import { AggiungiIdea } from "./AggiungiIdea";
+import { aggiornaOrigine, annullata, leggiContestoRemoto, messaggioErrore, NOMI_TIPO, type StatoApp } from "./progetto-client";
+import { Edifici, NOMI_FONTE, NOMI_STATO } from "./Edifici";
+import { PannelloPiano } from "./PianoCitta";
 
-const CICLO: StatoTappa[] = ["dafare", "parziale", "fatto", "chiarire"];
-const dataIt = () => new Date().toLocaleDateString("it-IT");
+const PAUSA = "In pausa";
+const data = (iso?: string) => (iso ? new Date(iso).toLocaleString("it-IT", { dateStyle: "short", timeStyle: "short" }) : null);
+
 const DEPLOY: Record<StatoDeploy, string> = { si: "Sì", no: "No", "non-determinabile": "Non determinabile" };
 
-async function costruisciConAI(p: Progetto, c: Citta): Promise<{ p: Progetto; commento: string }> {
-  const r = await fetch("/api/costruisci", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ progetto: p, citta: c.nome, altri: c.progetti.filter((x) => x.id !== p.id).map((x) => x.nome) }),
-  });
-  const j = await r.json();
-  if (!r.ok) throw new Error(j.errore ?? "Costruzione non riuscita.");
-  const usate = p.idee.filter((i) => !i.usata).length;
-  const q = ricalcola({
-    ...p,
-    breve: j.breve || p.breve,
-    tappe: riassociaOrigine(p.tappe, j.tappe), // le tappe dell'analisi restano riconoscibili per la rianalisi
-    prossimo: j.prossimo,
-    lacune: unisciLacune(p.analisi?.lacune ?? [], j.lacune), // le lacune dell'analisi della cartella restano
-    livello: p.tipo === "progetto" ? (Math.max(p.livello, Math.min(5, j.livello)) as Progetto["livello"]) : p.livello,
-    idee: p.idee.map((i) => ({ ...i, usata: true })),
-    registro: [...p.registro, `${dataIt()} · ${usate} idee costruite con AI`],
-  }, true);
-  return { p: q, commento: j.commento };
-}
-
-export function CittaView({ mondo, cittaId, onMondo, onIndietro, onProposta, stato }: {
+export function CittaView({ mondo, cittaId, onMondo, onIndietro, onProposta, onCollega, stato }: {
   mondo: Mondo;
   cittaId: string;
   onMondo: (m: Mondo) => void;
   onIndietro: () => void;
-  /** proposta di rianalisi da mostrare in PropostaView */
+  /** proposta con le differenze da mostrare in PropostaView */
   onProposta: (p: Proposta) => void;
+  /** città senza origine: apre "Collega una cartella o un file" */
+  onCollega: () => void;
   stato: StatoApp;
 }) {
-  const ai = stato.ai;
   const citta = mondo.citta.find((c) => c.id === cittaId)!;
+  const tipo = citta.tipo ?? deduciTipo(citta);
   const host = useRef<HTMLDivElement>(null);
   const scena = useRef<Scena | null>(null);
   const vista = useRef<Vista | undefined>(undefined);
   const [sel, setSel] = useState<string | null>(null);
   const [modifica, setModifica] = useState(false);
-  const [nuovo, setNuovo] = useState(false);
   const [modCitta, setModCitta] = useState(false);
   const [riepilogo, setRiepilogo] = useState(false);
-  const [daEliminare, setDaEliminare] = useState<string | null>(null);
-  const [progetto, setProgetto] = useState<null | "rianalizza" | "idee">(null);
-  const [avvisoCitta, setAvvisoCitta] = useState<string | null>(null);
-  const [idea, setIdea] = useState("");
+  const [contesto, setContesto] = useState(false);
+  const [grafo, setGrafo] = useState(false);
+  const [idea, setIdea] = useState(false);
+  const [ideaPalazzo, setIdeaPalazzo] = useState<string | null>(null);
+  const [pannello, setPannello] = useState<"edifici" | "piano" | null>("edifici");
+  const [nascosti, setNascosti] = useState(false);
+  const [prompt, setPrompt] = useState<string | null>(null);
+  const [firmaCambiata, setFirmaCambiata] = useState(false);
   const [lavoro, setLavoro] = useState<string | null>(null);
-  const [messaggio, setMessaggio] = useState<{ tipo: "ok" | "errore"; testo: string } | null>(null);
+  const [avviso, setAvviso] = useState<{ tipo: "ok" | "errore"; testo: string } | null>(null);
+
+  // riferimenti aggiornati per le chiamate asincrone (evitano chiusure vecchie)
+  const mondoRef = useRef(mondo);
+  mondoRef.current = mondo;
+  const onMondoRef = useRef(onMondo);
+  onMondoRef.current = onMondo;
+  const onPropostaRef = useRef(onProposta);
+  onPropostaRef.current = onProposta;
+  const ctrl = useRef<AbortController | null>(null);
+  useEffect(() => () => ctrl.current?.abort(), []);
 
   const pt = useMemo(() => punteggio(citta), [citta]);
+  const visibili = useMemo(() => citta.progetti.filter((p) => !p.nascosto), [citta]);
+  const listaNascosti = citta.progetti.filter((p) => p.nascosto);
   const perId = useMemo(() => Object.fromEntries(citta.progetti.map((p) => [p.id, p])), [citta]);
   const qNome = useMemo(() => Object.fromEntries(citta.quartieri.map((q) => [q.id, q.nome])), [citta]);
+  const msPalazzo = useMemo(() => milestonePerPalazzo(citta.contesto?.dati ?? null, citta.progetti), [citta]);
+  const sc = statoContesto(citta);
+  // Focus Graphify: città in pausa (D2) in sola lettura; piano locale e prompt orientato al piano (C5.3)
+  const inPausa = cittaInPausa(citta);
+  const piano = useMemo(() => pianoCitta(citta), [citta]);
+  const promptCitta = useMemo(() => (inPausa ? null : promptPiano(citta, piano)), [citta, piano, inPausa]);
+  const tPausa = inPausa ? PAUSA : undefined;
+  const leggibile = !!citta.origine && stato.cartelleLocali;
 
-  // ricrea la scena quando cambia la città, mantenendo il punto di vista
   useEffect(() => {
     let vivo = true;
     const prima = vista.current;
@@ -87,73 +96,145 @@ export function CittaView({ mondo, cittaId, onMondo, onIndietro, onProposta, sta
   }, [citta]);
 
   useEffect(() => { scena.current?.seleziona(sel); }, [sel]);
-  const chiudi = useCallback(() => { setSel(null); setModifica(false); setMessaggio(null); }, []);
+  const chiudi = useCallback(() => { setSel(null); setModifica(false); }, []);
+  const modale = modCitta || riepilogo || contesto || grafo || idea || !!ideaPalazzo || nascosti;
   useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape" && !nuovo && !modCitta && !riepilogo && !daEliminare && !progetto) chiudi(); };
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape" && !modale) chiudi(); };
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
-  }, [chiudi, nuovo, modCitta, riepilogo, daEliminare, progetto]);
+  }, [chiudi, modale]);
+
+  /** "Aggiorna dalla cartella" (tutte=false) o "Rianalizza con il nuovo modello" (tutte=true). */
+  const aggiorna = useCallback(async (tutte: boolean) => {
+    const c0 = mondoRef.current.citta.find((c) => c.id === cittaId);
+    if (!c0?.origine || cittaInPausa(c0)) return;
+    ctrl.current?.abort();
+    const ac = new AbortController();
+    ctrl.current = ac;
+    setAvviso(null);
+    setLavoro("Aggiornamento dalla cartella…");
+    try {
+      const t = c0.tipo ?? deduciTipo(c0);
+      const r = await aggiornaOrigine(c0.origine.percorso, t, c0.origine.grafo?.impronta, ac.signal);
+      const prop = r.proposta;
+      if (prop.prompt) setPrompt(prop.prompt);
+      setFirmaCambiata(false);
+      const c = mondoRef.current.citta.find((x) => x.id === cittaId);
+      if (!c) return;
+      const { differenze, abbinamenti } = confrontaRianalisi(c, prop);
+      if (tutte) {
+        onPropostaRef.current({ ...prop, rianalisi: { cittaId, differenze, abbinamenti } });
+        return;
+      }
+      const aggiornati = differenze.filter((d) => d.tipo === "aggiornato").map((d) => d.id);
+      const adesso = new Date().toISOString();
+      onMondoRef.current(aggiornaCitta(mondoRef.current, cittaId, (x) =>
+        applicaRianalisi(aggiornaOrigineCitta(x, { origine: prop.origine, contesto: prop.contesto, tipo: prop.tipo }), prop, abbinamenti, aggiornati, adesso)));
+      const resto = differenze.filter((d) => d.tipo !== "aggiornato");
+      if (resto.length) onPropostaRef.current({ ...prop, rianalisi: { cittaId, differenze: resto, abbinamenti } });
+      else setAvviso({ tipo: "ok", testo: r.invariato && !aggiornati.length ? "Niente di nuovo nella cartella." : "Città aggiornata dalla cartella." });
+    } catch (e) {
+      if (annullata(e)) return;
+      setAvviso({ tipo: "errore", testo: messaggioErrore(e, "Aggiornamento non riuscito.") });
+    } finally {
+      if (ctrl.current === ac) setLavoro(null);
+    }
+  }, [cittaId]);
+
+  // all'apertura: si rilegge il contesto; se la cartella è cambiata (o la firma manca) si mostra
+  // solo un avviso: le differenze si calcolano e mostrano soltanto al clic (D5)
+  const letto = useRef(false);
+  useEffect(() => {
+    const c0 = mondoRef.current.citta.find((c) => c.id === cittaId);
+    if (letto.current || !c0?.origine || !stato.cartelleLocali || cittaInPausa(c0)) return;
+    letto.current = true;
+    const ac = new AbortController();
+    const o = c0.origine;
+    leggiContestoRemoto(o.percorso, c0.tipo ?? deduciTipo(c0), ac.signal)
+      .then((r) => {
+        setPrompt(r.prompt);
+        if (r.contesto.impronta !== c0.contesto?.impronta || !c0.contesto) {
+          onMondoRef.current(aggiornaCitta(mondoRef.current, cittaId, (x) => aggiornaOrigineCitta(x, { contesto: r.contesto })));
+        }
+        if (r.firma !== o.firma) setFirmaCambiata(true);
+      })
+      .catch((e) => { if (!annullata(e)) letto.current = false; });
+    return () => { ac.abort(); letto.current = false; };
+  }, [cittaId, stato.cartelleLocali]);
 
   const salva = (p: Progetto) => onMondo(salvaProgetto(mondo, citta.id, p));
-
-  async function costruisci(p: Progetto, base: Mondo = mondo) {
-    setMessaggio(null);
-    if (!ai) {
-      onMondo(salvaProgetto(base, citta.id, ideeInPianiLocale(p)));
-      setMessaggio({ tipo: "ok", testo: "Ogni idea è diventata un piano." });
-      return;
-    }
-    setLavoro("Claude sta costruendo i piani dalle tue idee…");
-    try {
-      const { p: q, commento } = await costruisciConAI(p, citta);
-      onMondo(salvaProgetto(base, citta.id, q));
-      setMessaggio({ tipo: "ok", testo: commento });
-    } catch (e) {
-      onMondo(base);
-      setMessaggio({ tipo: "errore", testo: (e as Error).message });
-    } finally {
-      setLavoro(null);
-    }
-  }
-
-  const p = sel ? perId[sel] : null;
-  const ordinati = [...citta.progetti].sort((a, b) => a.quartiere.localeCompare(b.quartiere));
+  const p = sel ? perId[sel] ?? null : null;
+  const pp = p ? piano.palazzi[p.id] : undefined;
+  /** correzione del livello (C3.4): null ripristina la stima */
+  const correggi = (x: Progetto, n: number | null) => {
+    const { livelloUtente: _vecchio, ...resto } = x;
+    void _vecchio;
+    salva(n === null ? resto : { ...resto, livelloUtente: n as Progetto["livello"] });
+  };
+  const seleziona = (id: string) => { setSel(id); setModifica(false); };
+  const ordinati = [...visibili].sort((a, b) => a.quartiere.localeCompare(b.quartiere));
   const scala = p?.tipo === "attivita" ? LIVELLI_ATTIVITA : LIVELLI;
+  const msDi = p ? (citta.contesto?.dati?.milestone ?? []).filter((m) => m.palazzo && risolviPalazzo(m.palazzo, citta.progetti) === p.id) : [];
 
   return (
     <div className={p ? "con-scheda" : ""}>
-      <div ref={host} className="scena" aria-label="Città 3D. Trascina per ruotare, rotella o pizzico per lo zoom, tocca un edificio per aprirne la scheda." />
+      <div ref={host} className="scena" aria-label="Città 3D. Trascina per ruotare, rotella o pizzico per lo zoom, tocca un palazzo per aprirne la scheda." />
       <div className="top">
         <div className="titolo">
           <button className="mini" type="button" onClick={onIndietro} aria-label="Torna al mondo">← Mondo</button>
           <h1>{citta.nome}</h1>
-          <span className="punti" title={`${pt.tappeFatte} tappe fatte · ${pt.livelli} livelli · ${pt.collegamenti} collegamenti`}>{pt.totale} punti</span>
-          <span>{citta.progetti.length} edifici · {pt.lacuneAperte} cose mancanti</span>
+          <span className="pill">{NOMI_TIPO[tipo]}</span>
+          {inPausa && <span className="pill in-pausa">In pausa</span>}
+          {!inPausa && <span className="pill livello-citta" title={piano.frase}>L{piano.livello} · {LIVELLI[piano.livello].nome}</span>}
+          <span className="punti" title={`${pt.milestoneFatte} milestone fatte · ${pt.livelli} livelli · ${pt.collegamenti} collegamenti`}>{pt.totale} punti</span>
+          <span>{visibili.length} palazzi{pt.milestoneTotali ? ` · ${pt.milestoneFatte} di ${pt.milestoneTotali} milestone` : ""}</span>
           <div className="strumenti">
-            <button className="mini" type="button" onClick={() => setRiepilogo(true)}>Riepilogo</button>
-            <button className="mini" type="button" onClick={() => setModCitta(true)}>Modifica città</button>
-            {citta.origine && stato.cartelleLocali && (
-              <>
-                <button className="mini" type="button" onClick={() => setProgetto("rianalizza")} title={`Rianalizza la cartella ${citta.origine.nome}`}>Rianalizza</button>
-                <button className="mini" type="button" onClick={() => setProgetto("idee")}>Proponi idee</button>
-              </>
+            {citta.origine && <button className="mini accento" type="button" onClick={() => setGrafo(true)} disabled={!stato.cartelleLocali || inPausa} title={tPausa}>Vedi grafo</button>}
+            <button className="mini" type="button" onClick={() => setIdea(true)} disabled={inPausa} title={tPausa}>Aggiungi un&apos;idea</button>
+            <button className="mini" type="button" onClick={() => setContesto(true)} disabled={inPausa} title={tPausa}>Contesto{sc !== "valido" ? " · da completare" : ""}</button>
+            {citta.origine && (
+              <button className="mini" type="button" onClick={() => aggiorna(false)} disabled={!leggibile || !!lavoro || inPausa}
+                title={inPausa ? PAUSA : leggibile ? `Rilegge ${citta.origine.nome}` : "Funziona solo con l'app avviata sul tuo computer"}>Aggiorna dalla cartella</button>
             )}
-            <button className="mini accento" type="button" onClick={() => setNuovo(true)}>+ Edificio</button>
+            {citta.origine && citta.modello !== 2 && (
+              <button className="mini" type="button" onClick={() => aggiorna(true)} disabled={!leggibile || !!lavoro || inPausa} title={tPausa}>Rianalizza con il nuovo modello</button>
+            )}
+            {listaNascosti.length > 0 && <button className="mini" type="button" onClick={() => setNascosti(true)}>Mostra nascosti ({listaNascosti.length})</button>}
+            <button className="mini" type="button" onClick={() => setRiepilogo(true)}>Riepilogo</button>
+            <button className="mini" type="button" onClick={() => setModCitta(true)} disabled={inPausa} title={tPausa}>Modifica città</button>
           </div>
         </div>
-        {avvisoCitta && (
-          <div className="ok-box avviso-citta" role="status">
-            {avvisoCitta}
-            <button className="chiudi" type="button" aria-label="Chiudi messaggio" onClick={() => setAvvisoCitta(null)}>×</button>
+        <p className="frase-citta">
+          {piano.frase}
+          {!inPausa && citta.origine?.grafo?.aggiornato && <span> · grafo aggiornato il {data(citta.origine.grafo.aggiornato)}</span>}
+        </p>
+        {!citta.origine && (
+          <div className="banner" role="status">
+            <span>Questa città non è collegata a niente: i palazzi sono in sola lettura.</span>
+            <button className="btn primario piccolo" type="button" onClick={onCollega} disabled={inPausa} title={tPausa}>Collega una cartella</button>
           </div>
         )}
-        <div className="chips" role="toolbar" aria-label="Vai a un edificio">
+        {firmaCambiata && !lavoro && citta.origine && !inPausa && (
+          <div className="banner" role="status">
+            <span>{citta.origine.firma ? "La cartella è cambiata dall'ultimo aggiornamento." : "Città da aggiornare al nuovo modello."}</span>
+            <button className="btn primario piccolo" type="button" onClick={() => aggiorna(!citta.origine?.firma && citta.modello !== 2)} disabled={!leggibile}>
+              {citta.origine.firma ? "Aggiorna dalla cartella" : "Rivedi le differenze"}
+            </button>
+          </div>
+        )}
+        {lavoro && <div className="banner" role="status"><span className="rotella" aria-hidden="true" />{lavoro}<button className="btn piccolo" type="button" onClick={() => ctrl.current?.abort()}>Annulla</button></div>}
+        {avviso && (
+          <div className={`${avviso.tipo === "ok" ? "ok-box" : "errore-box"} avviso-citta`} role={avviso.tipo === "ok" ? "status" : "alert"}>
+            {avviso.testo}
+            <button className="chiudi" type="button" aria-label="Chiudi messaggio" onClick={() => setAvviso(null)}>×</button>
+          </div>
+        )}
+        <div className="chips" role="toolbar" aria-label="Vai a un palazzo">
           {ordinati.map((x) => (
-            <button key={x.id} className="chip" type="button" aria-pressed={sel === x.id} onClick={() => { setSel(x.id); setModifica(false); setMessaggio(null); }}>
-              <i style={{ background: x.colore, borderRadius: x.tipo === "attivita" ? "50%" : 3 }} />
+            <button key={x.id} className="chip" type="button" aria-pressed={sel === x.id} onClick={() => seleziona(x.id)}>
+              <i style={{ background: x.colore, borderRadius: x.monumento ? "50%" : 3 }} />
               {x.nome}
-              <b>{x.tipo === "attivita" ? "att." : `L${x.livello}`}</b>
-              {x.lacune.length > 0 && <span className="n">{x.lacune.length}</span>}
+              <b>{x.monumento ? x.monumento.etichetta : `L${piano.palazzi[x.id]?.livello.effettivo ?? x.livello}`}</b>
             </button>
           ))}
         </div>
@@ -163,7 +244,7 @@ export function CittaView({ mondo, cittaId, onMondo, onIndietro, onProposta, sta
         <section className="scheda" aria-live="polite">
           <header>
             <h2>{p.nome}</h2>
-            {!modifica && <button className="mini" type="button" onClick={() => setModifica(true)}>Modifica</button>}
+            {!modifica && citta.origine && <button className="mini" type="button" onClick={() => setModifica(true)} disabled={inPausa} title={tPausa}>Modifica</button>}
             <button className="chiudi" type="button" aria-label="Chiudi scheda" onClick={chiudi}>×</button>
           </header>
           {modifica ? (
@@ -172,109 +253,115 @@ export function CittaView({ mondo, cittaId, onMondo, onIndietro, onProposta, sta
               p={p}
               citta={citta}
               onAnnulla={() => setModifica(false)}
-              onSalva={(salvato) => {
-                const q = registraTappeRifiutate(p, salvato); // le tappe dell'analisi tolte dall'utente non ricompaiono alla rianalisi
-                salva(ricalcola(q, JSON.stringify(q.tappe) === JSON.stringify(p.tappe)));
-                setModifica(false);
-              }}
-              onElimina={() => setDaEliminare(p.id)}
+              onSalva={(q) => { salva(q); setModifica(false); }}
+              onNascondi={() => { onMondo(nascondiProgetto(mondo, citta.id, p.id, true)); chiudi(); }}
             />
           ) : (
             <>
               <div className="pill-riga">
-                <span className="pill">{p.analisi ? (p.analisi.genere === "pagina" ? "Pagina" : "Feature") : p.tipo === "attivita" ? "Attività" : "Progetto"}</span>
+                {p.monumento && <span className="pill">{p.monumento.etichetta}</span>}
+                {p.analisi && <span className="pill">{p.analisi.genere === "pagina" ? "Pagina" : "Feature"}</span>}
                 {p.analisi && <span className="pill">{p.analisi.mvp ? "MVP" : "Fuori MVP"}</span>}
                 <span className="pill">{qNome[p.quartiere] ?? "Quartiere"}</span>
                 <BadgeAmbito ambito={p.ambito} />
-                <span className="pill"><Campione stile={p.stile ?? citta.stili[0]} colore={p.colore} />{STILI[p.stile ?? citta.stili[0]].nome}{p.accento ? ` + ${STILI[p.accento].nome}` : ""}</span>
               </div>
               {p.breve && <p className="breve">{p.breve}</p>}
-              <div className="sez">
-                <h3>Livello {p.livello} di 5 · {scala[p.livello].nome}</h3>
-                <div className="scala" style={{ ["--c" as string]: p.colore }}>
-                  {scala.map((l) => <div key={l.n} className={l.n <= p.livello ? "on" : ""} title={l.nome} />)}
+              {pp ? (
+                <>
+                  <div className="sez">
+                    <h3>Livello {pp.livello.effettivo} di 5 · {scala[pp.livello.effettivo].nome} <span className={`pill fonte-${pp.livello.fonte}`}>{NOMI_FONTE[pp.livello.fonte]}</span> <span className={`stato-palazzo ${pp.stato}`}>{NOMI_STATO[pp.stato]}</span></h3>
+                    <div className="scala" style={{ ["--c" as string]: p.colore }}>
+                      {scala.map((l) => <div key={l.n} className={l.n <= pp.livello.effettivo ? "on" : ""} title={l.nome} />)}
+                    </div>
+                    <p className="nota">{pp.livello.motivo}</p>
+                    {pp.livello.contesto !== null && pp.livello.contesto !== pp.livello.stima && (
+                      <p className="nota">stima dal codice: {pp.livello.stima} · dal contesto: {pp.livello.contesto}</p>
+                    )}
+                    <div className="azioni-riga correggi">
+                      <label className="opzione piccola">Correggi il livello
+                        <select value={p.livelloUtente ?? ""} onChange={(e) => correggi(p, e.target.value === "" ? null : Number(e.target.value))}>
+                          <option value="">Stima ({pp.livello.contesto ?? pp.livello.stima})</option>
+                          {LIVELLI.map((l) => <option key={l.n} value={l.n}>{l.n} · {l.nome}</option>)}
+                        </select>
+                      </label>
+                      {p.livelloUtente !== undefined && <button className="btn piccolo" type="button" onClick={() => correggi(p, null)}>Ripristina stima</button>}
+                    </div>
+                  </div>
+                  <div className="sez">
+                    <h3>Prossimi passi{piano.adesso === p.id ? " · adesso" : ""}</h3>
+                    {pp.passi.length ? (
+                      <ul className="passi-piano">{pp.passi.map((x) => (
+                        <li key={x.id} className={x.stato}><span>{x.testo}</span>{x.file.length > 0 && <span className="file-passo">{x.file.map((f) => <code key={f}>{f}</code>)}</span>}</li>
+                      ))}</ul>
+                    ) : <p className="nota">Nessun passo aperto.</p>}
+                    <div className="azioni-riga"><button className="btn piccolo primario" type="button" onClick={() => setIdeaPalazzo(p.id)}>Aggiungi un&apos;idea</button></div>
+                  </div>
+                </>
+              ) : (
+                <div className="sez">
+                  <h3>Livello {p.livello} di 5 · {scala[p.livello].nome}</h3>
+                  <div className="scala" style={{ ["--c" as string]: p.colore }}>
+                    {scala.map((l) => <div key={l.n} className={l.n <= p.livello ? "on" : ""} title={l.nome} />)}
+                  </div>
+                  {inPausa && <p className="nota">Città in pausa: livello e piano valgono solo per i progetti di codice.</p>}
                 </div>
-                <p className="nota">{scala[p.livello].desc}{p.livello < 5 ? ` Prossimo livello: ${scala[p.livello + 1].nome}.` : ""}</p>
+              )}
+              <div className="sez">
+                <h3>Milestone{msPalazzo[p.id] ? ` · ${msPalazzo[p.id].fatte} fatte, ${msPalazzo[p.id].aperte} aperte` : ""}</h3>
+                {sc !== "valido" ? (
+                  <p className="nota">Completa il contesto per attivare l&apos;avanzamento.</p>
+                ) : msDi.length ? (
+                  <ul className="milestone">{msDi.map((m) => <li key={m.id}><span>{m.fatta ? "✓" : "○"}</span><span><b>{m.id} {m.titolo}</b><small>{m.criterio}</small></span></li>)}</ul>
+                ) : (
+                  <p className="nota">Nessuna milestone per questo palazzo.</p>
+                )}
               </div>
-              <div className="sez"><h3>Prossimo passo</h3><div className="prossimo">{p.prossimo}</div></div>
+              {p.prossimo && !pp && <div className="sez"><h3>Prossimo passo</h3><div className="prossimo">{p.prossimo}</div></div>}
               {p.analisi && (
                 <div className="sez">
                   <h3>Online · {DEPLOY[p.analisi.deploy]}</h3>
                   {p.analisi.evidenze.length > 0 ? (
                     <ul className="reg evidenze">{p.analisi.evidenze.map((ev) => <li key={ev.id}><code>{ev.file}</code> — {ev.dettaglio}</li>)}</ul>
                   ) : (
-                    <p className="nota">Nessuna prova trovata nei file del progetto.</p>
+                    <p className="nota">Nessuna prova trovata nei file.</p>
                   )}
                 </div>
               )}
-
-              <div className="sez idee">
-                <h3>Idee · {p.idee.filter((i) => !i.usata).length} da costruire</h3>
-                <form className="riga-idea" onSubmit={(e) => {
-                  e.preventDefault();
-                  if (!idea.trim()) return;
-                  salva({ ...p, idee: [...p.idee, { id: nuovoId("i"), testo: idea.trim(), data: oggi(), usata: false }] });
-                  setIdea("");
-                }}>
-                  <input aria-label="Nuova idea" value={idea} onChange={(e) => setIdea(e.target.value)} placeholder={p.tipo === "attivita" ? "Cosa hai fatto o vuoi fare?" : "Ti è venuta un'idea per questo progetto?"} />
-                  <button className="btn piccolo" type="submit">Aggiungi</button>
-                </form>
-                {p.idee.length > 0 && (
+              {p.idee.length > 0 && (
+                <div className="sez idee">
+                  <h3>Idee · {p.idee.length}</h3>
                   <ul className="lista-idee">
                     {p.idee.map((i) => (
-                      <li key={i.id} className={i.usata ? "usata" : ""}>
-                        <span>{i.testo}{i.motivo && <small className="motivo">{i.motivo}{i.fonti?.length ? ` · ${i.fonti.join(", ")}` : ""}</small>}</span>
-                        <small>{i.usata ? "costruita" : i.data.split("-").reverse().join("/")}</small>
-                        {!i.usata && <button className="icona" type="button" aria-label="Elimina idea" onClick={() => salva({ ...p, idee: p.idee.filter((x) => x.id !== i.id) })}>×</button>}
+                      <li key={i.id}>
+                        <span>{i.testo}{i.integrazione?.collocazione ? <small className="motivo">da chiarire · {i.integrazione.collocazione === "passo" ? "in un passo" : i.integrazione.collocazione === "nuovo" ? "nuovo passo" : i.integrazione.collocazione === "mvp" ? "MVP" : "dopo l'MVP"}</small> : i.integrazione?.milestone && <small className="motivo">{i.integrazione.milestone === "nuova" ? "nuova milestone" : i.integrazione.milestone}{i.integrazione.mvp ? " · MVP" : " · dopo l'MVP"}</small>}</span>
+                        <small>{i.data.split("-").reverse().join("/")}</small>
+                        <button className="icona" type="button" aria-label="Elimina idea" onClick={() => salva({ ...p, idee: p.idee.filter((x) => x.id !== i.id) })}>×</button>
                       </li>
                     ))}
                   </ul>
-                )}
-                {p.idee.some((i) => !i.usata) && (
-                  <button className="btn primario" type="button" disabled={!!lavoro} onClick={() => costruisci(p)}>
-                    {lavoro ? "Costruisco…" : ai ? "Aiutami a costruire i piani" : "Trasforma le idee in piani"}
-                  </button>
-                )}
-                {lavoro && <p className="stato" role="status">{lavoro}</p>}
-                {messaggio && <div className={messaggio.tipo === "ok" ? "ok-box" : "errore-box"} role="status">{messaggio.testo}</div>}
-              </div>
-
+                </div>
+              )}
               {p.lacune.length > 0 && (
                 <div className="sez">
                   <h3>Cosa manca · {p.lacune.length}</h3>
                   <ul className="lacune">{p.lacune.map((l, i) => <li key={i}><small>{TIPI_LACUNA[l.tipo]}</small>{l.testo}</li>)}</ul>
                 </div>
               )}
-              <div className="sez">
-                <h3>{p.tipo === "attivita" ? "Fatto e in programma" : "Tappe (piani)"} · {p.tappe.filter((t) => t.s === "fatto").length} di {p.tappe.length} fatte</h3>
-                <p className="nota">Tocca lo stato per cambiarlo.</p>
-                <ul className="tappe">
-                  {p.tappe.map((t, i) => (
-                    <li key={i}>
-                      <button type="button" className={`st ${t.s}`} title="Cambia stato" onClick={() => {
-                        const s = CICLO[(CICLO.indexOf(t.s) + 1) % CICLO.length];
-                        const q = { ...p, tappe: p.tappe.map((x, k) => (k === i ? { ...x, s } : x)) };
-                        if (s === "fatto") q.registro = [...p.registro, `${dataIt()} · Fatto: ${t.t}`];
-                        salva(ricalcola(q, citta.analisi === "ai"));
-                      }}>{STATI[t.s]}</button>
-                      <span>{t.t}</span>
-                    </li>
-                  ))}
-                </ul>
-                {p.tipo === "attivita" && (
-                  <button className="btn piccolo" type="button" onClick={() => salva(ricalcola({ ...p, tappe: [...p.tappe, { t: `Fatto il ${dataIt()}`, s: "fatto" }], registro: [...p.registro, `${dataIt()} · Fatto oggi`] }))}>+ Fatto oggi</button>
-                )}
-              </div>
-              {p.collegamenti.length > 0 && (
+              {p.tappe.length > 0 && (
+                <details className="sez">
+                  <summary>Storico tappe (sola lettura)</summary>
+                  <ul className="reg">{p.tappe.map((t, i) => <li key={i}>{STATI[t.s]} · {t.t}</li>)}</ul>
+                </details>
+              )}
+              {p.collegamenti.some((c) => perId[c] && !perId[c].nascosto) && (
                 <div className="sez">
                   <h3>Collegato a</h3>
                   <div className="collegati">
                     {p.collegamenti.map((c) => {
-                      if (!perId[c]) return null;
-                      // peso = punti di contatto nel codice, nei due versi
+                      if (!perId[c] || perId[c].nascosto) return null;
                       const peso = (p.relazioni?.find((r) => r.verso === c)?.peso ?? 0) + (perId[c].relazioni?.find((r) => r.verso === p.id)?.peso ?? 0);
                       return (
-                        <button key={c} className="chip" type="button" onClick={() => setSel(c)} title={peso ? `${peso} punti di contatto nel codice` : undefined}>
+                        <button key={c} className="chip" type="button" onClick={() => seleziona(c)} title={peso ? `${peso} punti di contatto` : undefined}>
                           <i style={{ background: perId[c].colore }} />{perId[c].nome}{peso > 0 && <b>{peso}</b>}
                         </button>
                       );
@@ -283,7 +370,6 @@ export function CittaView({ mondo, cittaId, onMondo, onIndietro, onProposta, sta
                 </div>
               )}
               {p.fonti.length > 0 && <div className="sez"><h3>File</h3><ul className="reg">{p.fonti.map((f) => <li key={f}>{f}</li>)}</ul></div>}
-              {p.registro.length > 0 && <div className="sez"><h3>Registro</h3><ul className="reg">{p.registro.slice(-8).map((r, i) => <li key={i}>{r}</li>)}</ul></div>}
             </>
           )}
         </section>
@@ -292,68 +378,60 @@ export function CittaView({ mondo, cittaId, onMondo, onIndietro, onProposta, sta
       {!p && (
         <div className="legenda">
           <strong>Come leggere la città</strong>
-          <div className="riga"><span className="sw pieno" />Piano illuminato: tappa fatta</div>
-          <div className="riga"><span className="sw vuoto" />Piano spento: tappa in corso</div>
-          <div className="riga"><span className="sw impalc" />Impalcatura: da fare · rossa: da chiarire</div>
-          <div className="riga"><span className="sw pallino" />Cartello rosso: cose che mancano</div>
-          <div className="riga"><span className="sw lampadina" />Luce gialla: idee da costruire</div>
-          <div className="riga"><span className="sw ponte" />Ponti e passerelle: edifici che si usano nel codice (più larghi = più legami)</div>
-          <div className="riga" style={{ color: "var(--muted)" }}>Palazzi = progetti, case con tetto = attività. Lo stile ({citta.stili.map((s) => STILI[s].nome).join(" + ")}) cambia case e paesaggio.</div>
+          <div className="riga"><span className="sw pieno" />Piano illuminato: fatto</div>
+          <div className="riga"><span className="sw vuoto" />Piano spento: in corso</div>
+          <div className="riga"><span className="sw impalc" />Impalcatura: da fare</div>
+          <div className="riga"><span className="sw rosso" />Impalcatura rossa: da chiarire</div>
+          <div className="riga"><span className="sw ponte" />Ponti: palazzi collegati tra loro</div>
         </div>
       )}
+      <aside className={`pannello-citta${pannello ? "" : " chiuso"}${p ? " con-scheda-aperta" : ""}`} aria-label="Edifici e piano">
+        <div className="segmenti mini-seg" role="tablist" aria-label="Pannello della città">
+          <button type="button" role="tab" aria-selected={pannello === "edifici"} onClick={() => setPannello(pannello === "edifici" ? null : "edifici")}>Edifici</button>
+          <button type="button" role="tab" aria-selected={pannello === "piano"} onClick={() => setPannello(pannello === "piano" ? null : "piano")}>Piano</button>
+        </div>
+        {pannello === "edifici" && <Edifici citta={citta} piano={piano} inPausa={inPausa} sel={sel} onSeleziona={seleziona} />}
+        {pannello === "piano" && <PannelloPiano citta={citta} piano={piano} inPausa={inPausa} onSeleziona={seleziona} />}
+      </aside>
       <button className="reset" type="button" onClick={() => { chiudi(); scena.current?.vistaCitta(); }}>Vista città</button>
 
-      {nuovo && (
-        <Modale titolo="Nuovo edificio" onChiudi={() => setNuovo(false)} largo>
-          <NuovoEdificio citta={citta} ai={ai} onCrea={(d, conAI) => {
-            let m = mondo;
-            let quartiere = d.quartiere;
-            if (quartiere === "__nuovo") {
-              quartiere = slug(d.nuovoQuartiere) + "-" + Date.now().toString(36).slice(-3);
-              m = aggiornaCitta(m, citta.id, (c) => ({ ...c, quartieri: [...c.quartieri, { id: quartiere, nome: d.nuovoQuartiere.trim(), breve: "" }] }));
-            }
-            const cAgg = m.citta.find((c) => c.id === citta.id)!;
-            const q = nuovoEdificio(cAgg, { nome: d.nome.trim(), tipo: d.tipo, stile: d.stile, quartiere, breve: d.breve.trim(), idee: d.idee.split(/\n+/).map((s) => s.trim()) });
-            m = salvaProgetto(m, citta.id, q);
-            setNuovo(false);
-            setSel(q.id);
-            setModifica(false);
-            if (q.idee.length) {
-              if (conAI) costruisci(q, m);
-              else { onMondo(salvaProgetto(m, citta.id, ideeInPianiLocale(q))); setMessaggio({ tipo: "ok", testo: "Ogni idea è diventata un piano." }); }
-            } else onMondo(m);
-          }} />
-        </Modale>
-      )}
-
       {modCitta && <ModificaCitta citta={citta} onChiudi={() => setModCitta(false)} onSalva={(c) => { onMondo(aggiornaCitta(mondo, citta.id, () => c)); setModCitta(false); }} />}
-
-      {daEliminare && (
-        <Modale titolo="Eliminare l'edificio?" onChiudi={() => setDaEliminare(null)}>
+      {riepilogo && <Riepilogo citta={[citta]} onChiudi={() => setRiepilogo(false)} />}
+      {contesto && <PannelloContesto citta={citta} prompt={promptCitta ?? prompt} onChiudi={() => setContesto(false)} />}
+      {grafo && citta.origine && (
+        <VistaGrafo citta={citta} tipo={tipo} daAggiornare={firmaCambiata} graphify={stato.graphify.disponibile}
+          onAggiorna={() => { setGrafo(false); void aggiorna(false); }} onChiudi={() => setGrafo(false)} />
+      )}
+      {idea && (
+        <AggiungiIdea citta={citta} onChiudi={() => setIdea(false)}
+          onAccetta={(i, palazzo) => {
+            onMondo(aggiornaCitta(mondo, citta.id, (c) => aggiungiIdeaCitta(c, i, palazzo)));
+            setIdea(false);
+            setAvviso({ tipo: "ok", testo: palazzo && perId[palazzo] ? `Idea aggiunta a ${perId[palazzo].nome}.` : "Idea aggiunta alla città." });
+          }} />
+      )}
+      {ideaPalazzo && perId[ideaPalazzo] && (
+        <AggiungiIdea citta={citta} palazzo={ideaPalazzo} piano={piano} onChiudi={() => setIdeaPalazzo(null)}
+          onAccetta={(i, palazzo) => {
+            onMondo(aggiornaCitta(mondo, citta.id, (c) => aggiungiIdeaCitta(c, i, palazzo)));
+            setIdeaPalazzo(null);
+            setAvviso({ tipo: "ok", testo: `Idea aggiunta a ${perId[ideaPalazzo].nome}: è un passo da chiarire nel piano.` });
+          }} />
+      )}
+      {nascosti && (
+        <Modale titolo="Palazzi nascosti" onChiudi={() => setNascosti(false)}>
           <div className="modulo">
-            <p><b>{perId[daEliminare]?.nome}</b> verrà tolto dalla città con tutte le sue tappe e idee.</p>
-            <div className="azioni-riga">
-              <button className="btn" type="button" onClick={() => setDaEliminare(null)}>Annulla</button>
-              <button className="btn pericolo" type="button" onClick={() => { onMondo(eliminaProgetto(mondo, citta.id, daEliminare)); setDaEliminare(null); chiudi(); }}>Elimina</button>
-            </div>
+            <ul className="righe">
+              {listaNascosti.map((x) => (
+                <li key={x.id}>
+                  <span className="nome">{x.nome}</span>
+                  <button className="btn piccolo" type="button" onClick={() => onMondo(nascondiProgetto(mondo, citta.id, x.id, false))}>Mostra di nuovo</button>
+                </li>
+              ))}
+            </ul>
+            {!listaNascosti.length && <p className="nota">Nessun palazzo nascosto.</p>}
           </div>
         </Modale>
-      )}
-
-      {riepilogo && <Riepilogo citta={[citta]} ai={ai} onChiudi={() => setRiepilogo(false)} />}
-
-      {progetto && (
-        <CollegaProgetto
-          stato={stato}
-          modo={{ tipo: progetto, citta }}
-          onChiudi={() => setProgetto(null)}
-          onProposta={(prop) => { setProgetto(null); onProposta(prop); }}
-          onIdee={(idee) => {
-            setProgetto(null);
-            onMondo(applicaIdee(mondo, citta.id, idee));
-            setAvvisoCitta(idee.length === 1 ? "Aggiunta 1 idea: la trovi nella scheda dell'edificio." : `Aggiunte ${idee.length} idee: le trovi nelle schede degli edifici.`);
-          }}
-        />
       )}
     </div>
   );
@@ -367,11 +445,11 @@ function ModificaCitta({ citta, onSalva, onChiudi }: { citta: Citta; onSalva: (c
   };
   return (
     <Modale titolo="Modifica città" onChiudi={onChiudi} largo>
-      <form className="modulo" onSubmit={(e) => { e.preventDefault(); onSalva(c); }}>
+      <form className="modulo" onSubmit={(e) => { e.preventDefault(); if (c.nome.trim()) onSalva({ ...c, nome: c.nome.trim() }); }}>
         <label>Nome<input required value={c.nome} onChange={(e) => setC({ ...c, nome: e.target.value })} /></label>
         <label>Ambito<SceltaAmbito valore={c.ambito} onChange={(a) => setC({ ...c, ambito: a })} /></label>
         <div>
-          <span className="etichetta">Stili della città <small>(più di uno = paesaggi affiancati; il primo è quello delle case senza stile proprio)</small></span>
+          <span className="etichetta">Stili della città <small>(il primo è quello principale)</small></span>
           <div className="stili">
             {ELENCO_STILI.map((s) => (
               <button key={s} type="button" role="checkbox" aria-checked={c.stili.includes(s)} className="stile" onClick={() => toggle(s)}>
@@ -380,22 +458,6 @@ function ModificaCitta({ citta, onSalva, onChiudi }: { citta: Citta; onSalva: (c
               </button>
             ))}
           </div>
-        </div>
-        <div>
-          <span className="etichetta">Quartieri</span>
-          <ul className="modifica-tappe">
-            {c.quartieri.map((q, i) => {
-              const usato = c.progetti.some((p) => p.quartiere === q.id);
-              return (
-                <li key={q.id}>
-                  <input aria-label="Nome quartiere" value={q.nome} onChange={(e) => setC({ ...c, quartieri: c.quartieri.map((x, k) => (k === i ? { ...x, nome: e.target.value } : x)) })} />
-                  <button type="button" className="icona pericolo" disabled={usato || c.quartieri.length === 1} title={usato ? "Ha ancora edifici" : "Elimina quartiere"} aria-label="Elimina quartiere"
-                    onClick={() => setC({ ...c, quartieri: c.quartieri.filter((x) => x.id !== q.id) })}>×</button>
-                </li>
-              );
-            })}
-          </ul>
-          <button type="button" className="btn piccolo" onClick={() => setC({ ...c, quartieri: [...c.quartieri, { id: nuovoId("q"), nome: "Nuovo quartiere", breve: "" }] })}>+ Quartiere</button>
         </div>
         <div className="azioni-riga"><span style={{ flex: 1 }} /><button className="btn" type="button" onClick={onChiudi}>Annulla</button><button className="btn primario" type="submit">Salva</button></div>
       </form>

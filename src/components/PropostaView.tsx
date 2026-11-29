@@ -2,7 +2,7 @@
 // Dopo l'analisi: mostra gli edifici trovati, divisi per ambito, e chiede come creare le città.
 // Con una rianalisi mostra invece le differenze con la città, da accettare una per una.
 import { useMemo, useState } from "react";
-import { aggiornaCitta, applicaProposta, Gruppo } from "@/lib/mondo";
+import { aggiornaCitta, aggiornaOrigine, applicaProposta, Gruppo } from "@/lib/mondo";
 import { applicaRianalisi } from "@/lib/rianalisi";
 import { AMBITI, ELENCO_AMBITI, STILI } from "@/lib/stili";
 import { Ambito, Differenza, Mondo, Progetto, Proposta, StatoDeploy, Stile } from "@/lib/types";
@@ -11,7 +11,7 @@ import { BadgeAmbito, SceltaStile } from "./ui";
 const DEPLOY: Record<StatoDeploy, string> = { si: "online", no: "non online", "non-determinabile": "online da verificare" };
 const CAMPI: Record<NonNullable<Differenza["campi"]>[number], string> = {
   breve: "descrizione", fonti: "file", livello: "livello", prossimo: "prossimo passo", deploy: "online",
-  lacune: "cose mancanti", tappe: "tappe", collegamenti: "collegamenti",
+  lacune: "cose mancanti", tappe: "tappe", collegamenti: "collegamenti", monumento: "monumento",
 };
 
 /** "Feature · L2 · online da verificare" per gli edifici analizzati, altrimenti la riga di sempre. */
@@ -20,15 +20,19 @@ export function rigaEdificio(p: Progetto): string {
     const a = p.analisi;
     return `${a.genere === "pagina" ? "Pagina" : "Feature"} · L${p.livello} · ${DEPLOY[a.deploy]}${a.mvp ? "" : " · fuori MVP"}`;
   }
-  return `${p.tipo === "attivita" ? "Attività" : `Progetto · L${p.livello}`} · ${p.tappe.length} tappe`;
+  return p.monumento ? `Attività · ${p.monumento.etichetta}` : `${p.tipo === "attivita" ? "Attività" : "Palazzo"} · L${p.livello}`;
 }
 
-export function PropostaView({ proposta, mondo, onFatto, onAnnulla }: { proposta: Proposta; mondo: Mondo; onFatto: (m: Mondo) => void; onAnnulla: () => void }) {
+export function PropostaView({ proposta, mondo, onFatto, onAnnulla, destinazione }: {
+  proposta: Proposta; mondo: Mondo; onFatto: (m: Mondo) => void; onAnnulla: () => void;
+  /** città esistente (senza origine) a cui collegare la cartella: preselezionata come destinazione */
+  destinazione?: string;
+}) {
   if (proposta.rianalisi) return <Differenze proposta={proposta} mondo={mondo} onFatto={onFatto} onAnnulla={onAnnulla} />;
-  return <NuoveCitta proposta={proposta} mondo={mondo} onFatto={onFatto} onAnnulla={onAnnulla} />;
+  return <NuoveCitta proposta={proposta} mondo={mondo} onFatto={onFatto} onAnnulla={onAnnulla} destinazione={destinazione} />;
 }
 
-function NuoveCitta({ proposta, mondo, onFatto, onAnnulla }: { proposta: Proposta; mondo: Mondo; onFatto: (m: Mondo) => void; onAnnulla: () => void }) {
+function NuoveCitta({ proposta, mondo, onFatto, onAnnulla, destinazione }: { proposta: Proposta; mondo: Mondo; onFatto: (m: Mondo) => void; onAnnulla: () => void; destinazione?: string }) {
   // gli edifici fuori MVP partono esclusi: l'utente li può rimettere
   const [assegna, setAssegna] = useState<Record<string, Ambito | "">>(() => {
     const esclusi = new Set(proposta.esclusi ?? []);
@@ -43,7 +47,8 @@ function NuoveCitta({ proposta, mondo, onFatto, onAnnulla }: { proposta: Propost
       const stile = (Object.entries(conta).sort((x, y) => y[1] - x[1])[0]?.[0] as Stile) ?? AMBITI[a].stile;
       // una cartella di progetto con un solo ambito: la città prende il nome del progetto
       const nome = proposta.origine && ambitiUsati.size === 1 ? proposta.nome : `${AMBITI[a].nome} · ${proposta.nome}`;
-      g[a] = { includi: true, nome, stile, destinazione: "nuova" };
+      const dest = destinazione && mondo.citta.some((c) => c.id === destinazione) ? destinazione : "nuova";
+      g[a] = { includi: true, nome, stile, destinazione: dest };
     }
     return g;
   });
@@ -69,20 +74,20 @@ function NuoveCitta({ proposta, mondo, onFatto, onAnnulla }: { proposta: Propost
     onFatto(applicaProposta(mondo, proposta, lista));
   }
 
-  const etichetta = !daCreare.length ? "Crea la città" : nuove === 0 ? "Aggiungi gli edifici" : nuove === 1 ? "Crea la città" : `Crea ${nuove} città`;
+  const etichetta = !daCreare.length ? "Crea la città" : nuove === 0 ? "Aggiungi i palazzi" : nuove === 1 ? "Crea la città" : `Crea ${nuove} città`;
 
   return (
     <main className="pagina">
       <header className="pagina-top">
         <div>
-          <h1>Ho trovato {proposta.progetti.length} edifici</h1>
+          <h1>Ho trovato {proposta.progetti.length} palazzi</h1>
           <p className="sotto">
             {proposta.origine ? (
               <>Dalla cartella <b>{proposta.origine.nome}</b>: {proposta.progetti.length - esclusi.length} inclusi, {esclusi.length} esclusi (fuori MVP o tolti da te). </>
             ) : (
-              <>{proposta.progetti.filter((p) => p.tipo === "progetto").length} progetti e {proposta.progetti.filter((p) => p.tipo === "attivita").length} attività in {attivi.length} ambiti{proposta.analisi === "ai" ? " (analisi AI)" : " (analisi locale)"}. </>
+              <>{proposta.progetti.filter((p) => p.tipo === "progetto").length} progetti e {proposta.progetti.filter((p) => p.tipo === "attivita").length} attività in {attivi.length} ambiti. </>
             )}
-            Scegli come costruire le città: puoi spostare un edificio in un altro ambito, escluderlo o rimetterlo.
+            Controlla e premi il pulsante: puoi spostare un palazzo in un altro ambito, escluderlo o rimetterlo.
           </p>
         </div>
         <div className="azioni-riga">
@@ -98,7 +103,7 @@ function NuoveCitta({ proposta, mondo, onFatto, onAnnulla }: { proposta: Propost
             <section key={a} className={`gruppo${g.includi ? "" : " spento"}`} style={{ ["--c" as string]: AMBITI[a].colore }}>
               <header>
                 <label className="opzione"><input type="checkbox" checked={g.includi} onChange={(e) => set(a, { includi: e.target.checked })} /><BadgeAmbito ambito={a} /></label>
-                <span className="sotto">{perAmbito[a].length} edifici</span>
+                <span className="sotto">{perAmbito[a].length} palazzi</span>
               </header>
               <div className="campi">
                 <label>Dove
@@ -172,22 +177,26 @@ function Differenze({ proposta, mondo, onFatto, onAnnulla }: { proposta: Propost
   }
 
   function applica() {
-    onFatto(aggiornaCitta(mondo, cittaId, (c) => applicaRianalisi(c, proposta, abbinamenti, accettate, new Date().toISOString())));
+    // la proposta viene sempre dal nuovo modello: applicandola la città lo adotta
+    onFatto(aggiornaCitta(mondo, cittaId, (c) => aggiornaOrigine(
+      applicaRianalisi(c, proposta, abbinamenti, accettate, new Date().toISOString()),
+      { origine: proposta.origine, contesto: proposta.contesto, tipo: proposta.tipo, modello: 2 },
+    )));
   }
 
   const sezioni: { tipo: Differenza["tipo"]; titolo: string; nota: string }[] = [
-    { tipo: "nuovo", titolo: "Edifici nuovi", nota: "Feature trovate per la prima volta. Quelle fuori MVP partono non selezionate." },
-    { tipo: "aggiornato", titolo: "Edifici aggiornati", nota: "Nomi, descrizioni e livelli che hai cambiato tu restano i tuoi. Idee, registro, colori e tappe aggiunte a mano non si toccano." },
-    { tipo: "sparito", titolo: "Non più trovati", nota: "Non vengono eliminati: ricevono la segnalazione \"Non trovato nell'ultima analisi\"." },
+    { tipo: "nuovo", titolo: "Palazzi nuovi", nota: "Trovati per la prima volta. Quelli fuori MVP partono non selezionati." },
+    { tipo: "aggiornato", titolo: "Palazzi aggiornati", nota: "I nomi che hai cambiato tu restano i tuoi. Idee e colori non si toccano." },
+    { tipo: "sparito", titolo: "Non più trovati", nota: "Non vengono eliminati: ricevono la segnalazione \"Non trovato nell'ultimo aggiornamento\"." },
   ];
 
   return (
     <main className="pagina">
       <header className="pagina-top">
         <div>
-          <h1>Rianalisi di {citta.nome}</h1>
+          <h1>Aggiornamento di {citta.nome}</h1>
           <p className="sotto">
-            {differenze.length ? `${differenze.length} differenze rispetto alla città. Scegli quali applicare.` : "Nessuna differenza negli edifici: verranno aggiornati solo i dati dell'analisi."}
+            {differenze.length ? `${differenze.length} differenze rispetto alla città. Scegli quali applicare.` : "Nessuna differenza nei palazzi: verranno aggiornati solo i dati della cartella."}
           </p>
         </div>
         <div className="azioni-riga">

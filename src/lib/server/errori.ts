@@ -4,6 +4,8 @@
 import { NextResponse } from "next/server";
 import type { z } from "zod";
 import type { CodiceErrore } from "@/lib/progetto";
+import { tipoAttivo } from "@/lib/funzioni";
+import type { TipoCitta } from "@/lib/types";
 
 // 499 = richiesta chiusa dal client (convenzione nginx): la risposta di solito non arriva a nessuno.
 export const STATUS_ERRORE: Record<CodiceErrore, number> = {
@@ -23,6 +25,14 @@ export const STATUS_ERRORE: Record<CodiceErrore, number> = {
   "grafo-troppo-grande": 413,
   "grafo-cambiato": 409,
   "ai-non-disponibile": 503,
+  // Second brain (contratto P1 §5.2; i codici sono aggiunti a CodiceErrore da P2a)
+  "tipo-non-supportato": 415,
+  "senza-documenti": 422,
+  "senza-contenuto": 422,
+  "ai-disattivata": 410,
+  "grafo-assente": 404,
+  "vista-scaduta": 404,
+  "in-pausa": 410,
 };
 
 export class ErroreProgetto extends Error {
@@ -74,4 +84,11 @@ export async function leggiRichiesta<S extends z.ZodType>(req: Request, schema: 
   const r = schema.safeParse(corpo);
   if (!r.success) throw new ErroreProgetto("percorso-non-valido", "Richiesta non valida: controlla il percorso indicato.");
   return r.data;
+}
+
+/** Flag delle funzioni (D1): lancia "in-pausa" (410) se il tipo di città è spento. */
+export function controllaTipoAttivo(tipo: TipoCitta | undefined): void {
+  if (tipo !== undefined && !tipoAttivo(tipo)) {
+    throw new ErroreProgetto("in-pausa", `Le città di tipo «${tipo}» sono in pausa: per ora AIdeaCity lavora solo con progetti di codice.`);
+  }
 }

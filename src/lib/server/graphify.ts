@@ -1,4 +1,4 @@
-// Esecuzione di Graphify in modalità code-only (D2, D3-A, §2.4). Solo server.
+// Esecuzione di Graphify: extract code-only, update, export html/obsidian (D2, contratto P1 §5.1). Solo server.
 // Sicurezza (C10.3): execFile senza shell, argomenti separati, eseguibile cercato solo in luoghi noti,
 // env in allowlist senza credenziali, timeout, annullamento con terminazione dell'intero albero di processi.
 import { execFile, spawn, type ChildProcess } from "node:child_process";
@@ -6,12 +6,15 @@ import { promises as fs, constants as C } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { redigiSegreti } from "@/lib/progetto";
+import { ErroreProgetto } from "./errori";
 import { chiavePercorso } from "./percorso";
+import { FUNZIONI } from "@/lib/funzioni";
 
 const WIN = process.platform === "win32";
 
 export const TIMEOUT_VERSIONE_MS = 10_000;
 export const TIMEOUT_GRAFO_MS = 240_000;
+export const TIMEOUT_EXPORT_MS = 120_000;
 export const CACHE_STATO_MS = 60_000;
 // stderr tenuto in memoria (solo la coda); stdout non serve ed è scartato: nessun maxBuffer da superare
 export const MAX_BUFFER_GRAPHIFY = 2 * 1024 * 1024;
@@ -35,7 +38,10 @@ const CHIAVI_ENV = [
   "SYSTEMDRIVE", "COMSPEC", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "USERNAME", // per uv su Windows
 ];
 const PREFISSI_ENV = ["UV_", "XDG_"];
-const ENV_SEGRETA = /(API_KEY|AUTH_TOKEN|TOKEN|SECRET|PASSWORD)$/i;
+const ENV_SEGRETA = /(API_KEY|AUTH_TOKEN|TOKEN|SECRET|PASSWORD|CREDENTIAL)/i; // in qualunque punto del nome (C10.1)
+// Denylist dei provider LLM (contratto P1 §5.1): difesa in profondità oltre all'allowlist
+const ENV_PROVIDER_LLM =
+  /^(ANTHROPIC|OPENAI|AZURE_OPENAI|GEMINI|GOOGLE_(API|GENAI|APPLICATION)|MISTRAL|COHERE|GROQ|OLLAMA|HF|HUGGINGFACE|TOGETHER|DEEPSEEK|XAI|PERPLEXITY|OPENROUTER|VOYAGE|AWS|LLM)_/i;
 
 /** Env in allowlist (chiavi confrontate senza maiuscole, per win32), senza credenziali (F10), con UTF-8 per Python. */
 export function envFiglio(): NodeJS.ProcessEnv {
@@ -44,7 +50,7 @@ export function envFiglio(): NodeJS.ProcessEnv {
     if (v === undefined) continue;
     const K = k.toUpperCase();
     if (!CHIAVI_ENV.includes(K) && !PREFISSI_ENV.some((p) => K.startsWith(p))) continue;
-    if (ENV_SEGRETA.test(K)) continue;
+    if (ENV_SEGRETA.test(K) || ENV_PROVIDER_LLM.test(K)) continue;
     env[k] = v;
   }
   env.PYTHONIOENCODING = "utf-8";
@@ -164,47 +170,103 @@ function codaStderr(stderr: string): string {
   return redigiSegreti(coda.length > MAX_CARATTERI_STDERR ? coda.slice(-MAX_CARATTERI_STDERR) : coda);
 }
 
+export type ComandoGraphify =
+  | { tipo: "extract"; radice: string } // ["extract", radice, "--code-only"], cwd os.tmpdir()
+  | { tipo: "update"; radice: string } // ["update", radice, "--force"], cwd radice (P0b)
+  | { tipo: "export-html"; grafo: string } // ["export", "html", "--graph", grafo], cwd temporanea vuota
+  | { tipo: "export-obsidian"; grafo: string; dir: string }; // ["export", "obsidian", "--graph", grafo, "--dir", dir], cwd temporanea
+
+const MSG_OCCUPATO = "Graphify sta già lavorando su questa cartella: attendi che finisca.";
+
 /**
- * `graphify extract <radice> --code-only` (senza --out: l'output va in <radice>/graphify-out/, D3-A).
- * `radice` deve essere il realpath di validaPercorso (assoluto, quindi non comincia con "-").
- * Timeout e annullamento sono gestiti qui per terminare l'albero di processi con taskkill /T /F
- * prima che il processo padre sparisca; l'output non ha maxBuffer (stdout scartato, stderr limitato).
+ * Esegue `f` tenendo il lock della cartella (stessa Map di graphifyInCorso). Se il lock è già preso:
+ * ErroreProgetto "occupato" (409). Il segnale passato a `f` si interrompe con quello di `opz`.
  */
-export async function eseguiGraphify(radice: string, opz: { signal?: AbortSignal } = {}): Promise<EsitoGraphify> {
-  const chiave = chiavePercorso(radice);
-  if (inCorso.has(chiave)) {
-    return { ok: false, codice: "occupato", messaggio: "Graphify sta già lavorando su questa cartella: attendi che finisca." };
+export async function conLock<T>(chiave: string, f: (signal: AbortSignal) => Promise<T>, opz: { signal?: AbortSignal } = {}): Promise<T> {
+  const k = chiavePercorso(chiave);
+  if (inCorso.has(k)) throw new ErroreProgetto("occupato", MSG_OCCUPATO);
+  const ctrl = new AbortController();
+  inCorso.set(k, ctrl);
+  const suAbort = () => ctrl.abort();
+  opz.signal?.addEventListener("abort", suAbort, { once: true });
+  if (opz.signal?.aborted) ctrl.abort();
+  try {
+    return await f(ctrl.signal);
+  } finally {
+    opz.signal?.removeEventListener("abort", suAbort);
+    if (inCorso.get(k) === ctrl) inCorso.delete(k);
   }
+}
+
+function argomenti(cmd: ComandoGraphify): string[] {
+  switch (cmd.tipo) {
+    case "extract":
+      return ["extract", cmd.radice, "--code-only"];
+    case "update":
+      return ["update", cmd.radice, "--force"];
+    case "export-html":
+      return ["export", "html", "--graph", cmd.grafo];
+    case "export-obsidian":
+      return ["export", "obsidian", "--graph", cmd.grafo, "--dir", cmd.dir];
+  }
+}
+
+/**
+ * Esegue un comando di Graphify (spawn senza shell, argomenti separati, env filtrata).
+ * Percorsi: sempre assoluti (realpath), quindi non cominciano con "-".
+ * cwd: extract → os.tmpdir(); update → la radice (combinazione verificata in P0b);
+ * export → cartella temporanea vuota creata e poi rimossa (niente sidecar .graphify_analysis.json, P0b §5).
+ * Lock: se `chiaveLock` è già preso si assume che il chiamante lo tenga con conLock (unico uso previsto);
+ * altrimenti il lock si prende qui per la durata del comando.
+ * Esito solo da `code !== 0`; la coda redatta unisce stdout e stderr (P0b §6).
+ */
+export async function eseguiGraphify(cmd: ComandoGraphify, opz: { signal?: AbortSignal; chiaveLock: string }): Promise<EsitoGraphify> {
+  if (cmd.tipo === "export-obsidian" && !FUNZIONI.obsidian) {
+    throw new ErroreProgetto("in-pausa", "L'esportazione per Obsidian è in pausa: per ora AIdeaCity lavora solo con progetti di codice.");
+  }
+  const chiave = chiavePercorso(opz.chiaveLock);
   if (opz.signal?.aborted) return { ok: false, codice: "annullato", messaggio: "Operazione annullata." };
   const g = await trovaGraphify();
   if (!g) return { ok: false, codice: "graphify-errore", messaggio: "Graphify non è disponibile." };
-  if (inCorso.has(chiave)) {
-    return { ok: false, codice: "occupato", messaggio: "Graphify sta già lavorando su questa cartella: attendi che finisca." };
-  }
 
-  const ctrl = new AbortController();
-  inCorso.set(chiave, ctrl);
+  const esterno = inCorso.get(chiave);
+  const ctrl = esterno ?? new AbortController();
+  if (!esterno) inCorso.set(chiave, ctrl);
+  const diExport = cmd.tipo === "export-html" || cmd.tipo === "export-obsidian";
+  const timeoutMs = diExport ? TIMEOUT_EXPORT_MS : TIMEOUT_GRAFO_MS;
+  let tmp: string | null = null;
   const inizio = Date.now();
   try {
+    let cwd: string;
+    if (diExport) {
+      tmp = await fs.mkdtemp(path.join(os.tmpdir(), "aideacity-export-"));
+      cwd = tmp;
+    } else if (cmd.tipo === "update") {
+      cwd = cmd.radice;
+    } else {
+      cwd = os.tmpdir(); // non la cartella analizzata: niente moduli locali importati per caso
+    }
     return await new Promise<EsitoGraphify>((risolvi) => {
       let motivoStop: "timeout" | "annullato" | null = null;
       let finito = false;
-      // spawn invece di execFile: l'output lo gestiamo noi (stdout scartato, stderr con limite),
-      // quindi nessun superamento di maxBuffer può uccidere il solo processo padre lasciando python orfano.
-      const child = spawn(g.percorso, ["extract", radice, "--code-only"], {
+      // spawn invece di execFile: l'output lo gestiamo noi (solo la coda), nessun maxBuffer da superare
+      const child = spawn(g.percorso, argomenti(cmd), {
         shell: false,
         windowsHide: true,
-        cwd: os.tmpdir(), // non la cartella analizzata: niente moduli locali importati per caso
+        cwd,
         env: envFiglio(),
-        stdio: ["ignore", "ignore", "pipe"],
+        stdio: ["ignore", "pipe", "pipe"],
         ...(WIN ? {} : { detached: true }),
       });
-      let stderr = "";
+      let uscita = "";
+      const accoda = (d: string) => {
+        uscita += d;
+        if (uscita.length > MAX_BUFFER_GRAPHIFY) uscita = uscita.slice(-MAX_BUFFER_GRAPHIFY / 2); // tiene solo la coda
+      };
+      child.stdout?.setEncoding("utf8");
       child.stderr?.setEncoding("utf8");
-      child.stderr?.on("data", (d: string) => {
-        stderr += d;
-        if (stderr.length > MAX_BUFFER_GRAPHIFY) stderr = stderr.slice(-MAX_BUFFER_GRAPHIFY / 2); // tiene solo la coda
-      });
+      child.stdout?.on("data", accoda);
+      child.stderr?.on("data", accoda);
       const chiudi = (esito: EsitoGraphify) => {
         if (finito) return;
         finito = true;
@@ -215,12 +277,12 @@ export async function eseguiGraphify(radice: string, opz: { signal?: AbortSignal
       };
       child.on("error", (err) => {
         if (motivoStop) return; // la chiusura riporta timeout/annullato
-        chiudi({ ok: false, codice: "graphify-errore", messaggio: `Graphify non è partito (codice ${String((err as { code?: unknown }).code ?? "?")}).`, stderrCoda: codaStderr(stderr) });
+        chiudi({ ok: false, codice: "graphify-errore", messaggio: `Graphify non è partito (codice ${String((err as { code?: unknown }).code ?? "?")}).`, stderrCoda: codaStderr(uscita) });
       });
       child.on("close", (codice, segnale) => {
         const durataMs = Date.now() - inizio;
         if (motivoStop === "timeout") {
-          return chiudi({ ok: false, codice: "timeout", messaggio: `Graphify non ha finito entro ${Math.round(TIMEOUT_GRAFO_MS / 1000)} secondi: prova con una sottocartella.` });
+          return chiudi({ ok: false, codice: "timeout", messaggio: `Graphify non ha finito entro ${Math.round(timeoutMs / 1000)} secondi: prova con una sottocartella.` });
         }
         if (motivoStop === "annullato") return chiudi({ ok: false, codice: "annullato", messaggio: "Operazione annullata." });
         if (codice !== 0) {
@@ -228,7 +290,7 @@ export async function eseguiGraphify(radice: string, opz: { signal?: AbortSignal
             ok: false,
             codice: "graphify-errore",
             messaggio: `Graphify è terminato con un errore (codice ${codice ?? segnale ?? "?"}).`,
-            stderrCoda: codaStderr(stderr),
+            stderrCoda: codaStderr(uscita),
           });
         }
         chiudi({ ok: true, durataMs });
@@ -239,12 +301,13 @@ export async function eseguiGraphify(radice: string, opz: { signal?: AbortSignal
         terminaAlbero(child);
       };
       const suAbort = () => stop("annullato");
-      const timer = setTimeout(() => stop("timeout"), TIMEOUT_GRAFO_MS);
+      const timer = setTimeout(() => stop("timeout"), timeoutMs);
       opz.signal?.addEventListener("abort", suAbort, { once: true });
       ctrl.signal.addEventListener("abort", suAbort, { once: true });
-      if (opz.signal?.aborted) suAbort();
+      if (opz.signal?.aborted || ctrl.signal.aborted) suAbort();
     });
   } finally {
-    inCorso.delete(chiave);
+    if (!esterno && inCorso.get(chiave) === ctrl) inCorso.delete(chiave);
+    if (tmp) await fs.rm(tmp, { recursive: true, force: true }).catch(() => {});
   }
 }

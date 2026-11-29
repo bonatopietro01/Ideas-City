@@ -27,11 +27,86 @@ export interface Idea {
   origine?: "agente"; // proposta dall'agente nella fase idee
   motivo?: string; // perché l'agente la propone
   fonti?: string[]; // file del progetto a cui si riferisce
+  integrazione?: IntegrazioneIdea; // stima locale di dove si integra l'idea
 }
 
 export type Ambito = "lavoro" | "personale" | "artistico" | "tempo-libero";
-export type Stile = "citta" | "tech" | "mare" | "montagna" | "campagna" | "arte";
+export type Stile = "citta" | "tech" | "mare" | "montagna" | "campagna" | "arte" | "savana" | "polo" | "cinese" | "russo" | "americano" | "italiano";
 export type TipoEdificio = "progetto" | "attivita";
+
+// ---------- second brain semplice (campi opzionali, versione 2) ----------
+import type { ModelloMonumento } from "./monumenti";
+
+export type TipoCitta = "progetto" | "documenti" | "attivita";
+export type ContenutoOrigine = "codice" | "documenti" | "misto";
+
+export interface StatoGrafo {
+  motore: "graphify" | "documenti" | "misto";
+  file: string; // relativo alla cartella base, sempre "graphify-out/aideacity/…/graph.json"
+  aggiornato: string; // ISO
+  impronta: string; // sha256(graph.json scritto).slice(0,16)
+  nodi: number;
+  link: number;
+  html?: string; // ISO dell'ultimo export html riuscito; assente = nessuna vista
+}
+
+export type CodiceErroreContesto =
+  | "file-assente" | "troppo-grande" | "frontmatter-assente" | "frontmatter-non-chiuso" | "frontmatter-riga-non-valida"
+  | "versione-non-supportata" | "tipo-non-valido" | "nome-mancante" | "sezione-mancante" | "sezione-duplicata"
+  | "sezione-vuota" | "milestone-non-valida" | "milestone-duplicata" | "riga-ignorata" | "troppe-milestone"
+  | "palazzo-sconosciuto" | "tipo-diverso";
+
+export interface ErroreContesto {
+  riga: number; // 1-based; 0 = intero file
+  codice: CodiceErroreContesto;
+  gravita: "errore" | "avviso";
+  messaggio: string;
+}
+
+export interface MilestoneLetta {
+  id: string; // "M1"
+  titolo: string;
+  criterio: string;
+  palazzo?: string;
+  fatta: boolean;
+  riga: number;
+}
+
+export interface ContestoLetto {
+  formato: 1;
+  tipo?: TipoCitta;
+  nome?: string;
+  obiettivo: string;
+  mvp: string[];
+  milestone: MilestoneLetta[];
+  prossimo: string;
+  fuoriMvp: string[];
+  errori: ErroreContesto[];
+  valido: boolean; // nessun errore con gravita "errore"
+}
+
+export interface ContestoCitta {
+  file: string; // relativo alla cartella base: "CONTESTO.md" oppure "<base>.contesto.md"
+  impronta: string | null; // sha256(testo).slice(0,16); null = file assente
+  letto: string; // ISO
+  dati: ContestoLetto | null;
+}
+
+export interface MonumentoProgetto {
+  voce: string; // VoceMonumento.id
+  modello: ModelloMonumento;
+  etichetta: string;
+}
+
+export interface IntegrazioneIdea {
+  palazzo: string | null;
+  milestone: string | null; // id oppure "nuova"
+  mvp: boolean;
+  file: string[];
+  stimata: string; // ISO
+  collocazione?: "passo" | "nuovo" | "mvp" | "dopo";
+  passo?: string; // id PassoPiano
+}
 
 // ---------- analisi di una cartella di progetto (campi opzionali, versione 2) ----------
 export type StatoDeploy = "si" | "no" | "non-determinabile";
@@ -59,10 +134,28 @@ export interface AnalisiEdificio {
   base: { nome: string; breve: string; livello: Progetto["livello"]; prossimo: string }; // valori proposti dall'analisi
   aggiornata: string; // ISO date-time
   rifiutate?: string[]; // testi normalizzati delle tappe dell'analisi cancellate dall'utente: non ritornano alla rianalisi
+  etichette?: string[]; // al massimo 20 label del grafo (filtrate con contieneSegreto), per la stima delle idee
+  segnali?: SegnaliEdificio;
+}
+
+// Segnali aggregati per palazzo, calcolati dal server sui file di codice di `fonti` (senza test e config).
+export interface SegnaliEdificio {
+  file: number; // file di codice tra le fonti
+  nodi: number; // nodi "code" del grafo filtrato appartenenti a quei file (misura D7)
+  grado: number; // somma dei gradi dei file
+  todo: number; // somma dei marcatori TODO/FIXME/XXX/HACK
+  ni: number; // somma dei "non implementato"
+  stub: number; // file con stub
+  coperti: number; // file con test
+  incompletiN: number; // file con stub o ni>0
+  incompleti: string[]; // max 5, (ni+stub) desc, poi percorso
+  conTodo: string[]; // max 5, todo desc, poi percorso
+  senzaTest: string[]; // max 5, grado desc, poi percorso
+  principali: string[]; // max 5, grado desc
 }
 
 export interface OrigineCartella {
-  tipo: "cartella";
+  tipo: "cartella" | "file"; // "file" = singolo documento .md
   percorso: string; // realpath assoluto
   nome: string; // basename
   analizzato: string; // ISO date-time
@@ -70,6 +163,9 @@ export interface OrigineCartella {
   graphify?: string; // versione di Graphify
   deploy?: StatoDeploy;
   evidenze?: Evidenza[];
+  contenuto?: ContenutoOrigine;
+  firma?: string; // firma veloce della cartella, per l'aggiornamento all'apertura
+  grafo?: StatoGrafo;
 }
 
 export interface Progetto {
@@ -92,6 +188,45 @@ export interface Progetto {
   idee: Idea[];
   relazioni?: Relazione[]; // sottoinsieme coerente di `collegamenti`
   analisi?: AnalisiEdificio;
+  monumento?: MonumentoProgetto; // solo negli edifici delle città "attivita"
+  nascosto?: true; // "nascondi" al posto di eliminare
+  livelloUtente?: Livello; // correzione dell'utente, sopravvive alla rianalisi
+}
+
+export type Livello = Progetto["livello"]; // 0..5
+
+// ---------- piano (calcolato da piano.ts) ----------
+export type OriginePasso = "milestone" | "non-implementato" | "stub" | "todo" | "test" | "isolato" | "idea" | "deploy";
+export interface PassoPiano {
+  id: string; // `${palazzoId}:${origine}:${indice}`
+  palazzo: string;
+  testo: string; // max 140 caratteri
+  stato: Exclude<StatoTappa, "fatto">;
+  origine: OriginePasso;
+  file: string[]; // max 5
+  idea?: string; // Idea.id quando origine = "idea"
+}
+export interface LivelloPalazzo {
+  stima: Livello;
+  contesto: Livello | null;
+  effettivo: Livello; // livelloUtente ?? contesto ?? stima
+  motivo: string;
+  fonte: "stima" | "contesto" | "utente";
+}
+export type StatoPalazzo = "fatto" | "in-corso" | "da-fare" | "da-chiarire";
+export interface PianoPalazzo {
+  livello: LivelloPalazzo;
+  stato: StatoPalazzo;
+  passi: PassoPiano[]; // ordinati, max 8
+  impalcature: { piani: 0 | 1 | 2 | 3; rossa: boolean };
+  piani: { previsti: number; fatti: number };
+}
+export interface PianoCitta {
+  palazzi: Record<string, PianoPalazzo>; // solo palazzi visibili
+  ordine: string[];
+  adesso: string | null;
+  livello: Livello;
+  frase: string;
 }
 
 export interface Quartiere {
@@ -110,6 +245,10 @@ export interface Citta {
   progetti: Progetto[];
   analisi: "ai" | "locale" | "manuale";
   origine?: OrigineCartella; // cartella di progetto collegata
+  tipo?: TipoCitta;
+  contesto?: ContestoCitta;
+  idee?: Idea[]; // idee senza palazzo
+  modello?: 2; // città creata o rianalizzata con il nuovo modello
 }
 
 export interface Mondo {
@@ -126,6 +265,9 @@ export interface Proposta {
   origine?: OrigineCartella;
   esclusi?: string[]; // id esclusi di default (extra-MVP)
   rianalisi?: { cittaId: string; differenze: Differenza[]; abbinamenti: Record<string, string> };
+  tipo?: TipoCitta;
+  contesto?: ContestoCitta;
+  prompt?: string; // prompt di contesto copiabile, non persistito
 }
 
 // Una differenza tra la città e una nuova analisi della stessa cartella
@@ -134,7 +276,7 @@ export interface Differenza {
   tipo: "nuovo" | "aggiornato" | "sparito";
   edificio: string; // id nella proposta (nuovo) o nella città (aggiornato, sparito)
   nome: string;
-  campi?: ("breve" | "fonti" | "livello" | "prossimo" | "deploy" | "lacune" | "tappe" | "collegamenti")[];
+  campi?: ("breve" | "fonti" | "livello" | "prossimo" | "deploy" | "lacune" | "tappe" | "collegamenti" | "monumento")[];
   predefinita: boolean;
 }
 

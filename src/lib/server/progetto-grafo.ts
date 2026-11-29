@@ -415,6 +415,13 @@ async function leggiEstratti(radice: string, file: FileRiassunto[], signal?: Abo
   return out;
 }
 
+/** Numero di nodi del grafo filtrato per file (chiavi ordinate, deterministico). */
+export function contaNodiPerFile(g: GrafoLetto): Record<string, number> {
+  const m = new Map<string, number>();
+  for (const n of g.nodi) m.set(n.file, (m.get(n.file) ?? 0) + 1);
+  return Object.fromEntries([...m.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)));
+}
+
 // ---------- tutto insieme ----------
 export interface ProgettoPreparato {
   riassunto: RiassuntoGrafo; // con budget: è ciò che vede Claude
@@ -423,6 +430,7 @@ export interface ProgettoPreparato {
   relazioni: RelazioneFile[]; // TUTTE le relazioni tra file del grafo filtrato (non solo quelle nel budget)
   file: FileRiassunto[]; // TUTTI i file del grafo filtrato (non solo quelli nel budget)
   segnali: SegnaliProgetto; // completi (tutte le evidenze, perFile di tutti i file)
+  nodiPerFile: Record<string, number>; // nodi "code" del grafo filtrato per file (D7)
   nome: string; // basename della cartella
   graphify: string; // versione di Graphify, "sconosciuta" se non trovato
   invio: { file: number; relazioni: number; caratteri: number; readme: boolean; pacchetto: boolean; estratti: number };
@@ -459,6 +467,7 @@ export async function preparaProgetto(radice: string, opz: { signal?: AbortSigna
     relazioni,
     file,
     segnali,
+    nodiPerFile: contaNodiPerFile(grafo),
     nome,
     graphify: versione,
     invio: {

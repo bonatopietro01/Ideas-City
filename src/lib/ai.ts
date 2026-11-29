@@ -4,7 +4,10 @@ import { NextResponse } from "next/server";
 
 export const MODELLO = "claude-opus-5-5";
 
-export const aiDisponibile = () => !!(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
+// D10: l'app non usa Claude in questa versione. Costante, non letta da env.
+export const AI_ABILITATA = false as const;
+
+export const aiDisponibile = () => AI_ABILITATA && !!(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
 
 export function erroreAI(e: unknown) {
   if (e instanceof Anthropic.AuthenticationError) {

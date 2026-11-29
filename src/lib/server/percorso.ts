@@ -1,10 +1,17 @@
-// Validazione del percorso di una cartella di progetto e lettura sicura dei file sotto la radice (§2.3, §2.5). Solo server.
+// Validazione del percorso di una cartella o di un file .md (validaOrigine, contratto P1 §5.2), firma veloce (§5.5)
+// e lettura sicura dei file sotto la radice (§2.3, §2.5). Solo server.
+import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { ESCLUSIONI, escluso, fileDiCodice } from "@/lib/progetto";
+import type { TipoCitta } from "@/lib/types";
+import { nomeFileContesto } from "@/lib/contesto";
+import { monumentoPer } from "@/lib/monumenti";
+import { FUNZIONI, MESSAGGIO_SOLO_CODICE } from "@/lib/funzioni";
 import { controllaAnnullato, ErroreProgetto } from "./errori";
+import { ESTENSIONI_DOCUMENTO, fileContesto, fileDocumento, MAX_BYTES_DOCUMENTO } from "./documenti";
 
 const WIN = process.platform === "win32";
 
@@ -67,12 +74,23 @@ function formaAccettabile(input: string): boolean {
   return input.startsWith("/");
 }
 
+export interface OrigineValida extends PercorsoValido {
+  origine: "cartella" | "file";
+  base: string; // cartella in cui l'app scrive graphify-out/: `reale` per una cartella, dirname(reale) per un file
+  fileDocumento: number;
+  tipoProposto: TipoCitta;
+  contesto: { file: string; presente: boolean };
+}
+
+const MSG_FILE_HOME = "Sposta il file in una sottocartella: l'app scrive graphify-out/ accanto al file.";
+
 /**
- * Valida il percorso indicato dall'utente. Ordine: NUL → assoluto (win32 senza UNC/device/relativi al disco)
- * → realpath → directory → percorsi vietati → preflight (codice presente) → esclusioni mancanti.
+ * Valida una cartella o un file .md (contratto P1 §5.2). Ordine: NUL → forma assoluta (win32 senza UNC/device)
+ * → realpath → file o cartella → divieti sulla base → controlli per tipo (preflight per le cartelle).
+ * `opz.tipo` assente: si controlla solo che ci sia qualcosa da leggere e si propone un tipo.
  * Lancia ErroreProgetto.
  */
-export async function validaPercorso(input: string, opz: { signal?: AbortSignal } = {}): Promise<PercorsoValido> {
+export async function validaOrigine(input: string, opz: { tipo?: TipoCitta; signal?: AbortSignal } = {}): Promise<OrigineValida> {
   // Tolleranza: spazi e virgolette attorno a un percorso incollato da Esplora risorse.
   const grezzo = input.trim().replace(/^"(.*)"$/, "$1").trim();
   if (!grezzo || grezzo.includes("\0")) throw new ErroreProgetto("percorso-non-valido", "Percorso non valido.");
@@ -87,7 +105,7 @@ export async function validaPercorso(input: string, opz: { signal?: AbortSignal 
   try {
     reale = await fs.realpath(path.resolve(grezzo));
   } catch {
-    throw new ErroreProgetto("non-trovato", "La cartella indicata non esiste o non è accessibile.");
+    throw new ErroreProgetto("non-trovato", "La cartella o il file indicato non esiste o non è accessibile.");
   }
   if (WIN && reale.startsWith("\\\\")) {
     throw new ErroreProgetto("percorso-non-valido", "Le cartelle di rete non sono supportate: usa una cartella su un disco locale.");
@@ -97,42 +115,165 @@ export async function validaPercorso(input: string, opz: { signal?: AbortSignal 
   try {
     st = await fs.stat(reale);
   } catch {
-    throw new ErroreProgetto("non-trovato", "La cartella indicata non esiste o non è accessibile.");
+    throw new ErroreProgetto("non-trovato", "La cartella o il file indicato non esiste o non è accessibile.");
   }
-  if (!st.isDirectory()) throw new ErroreProgetto("non-directory", "Il percorso indica un file, non una cartella.");
+  const isFile = st.isFile();
+  if (!isFile && !st.isDirectory()) throw new ErroreProgetto("tipo-non-supportato", "Il percorso non indica né una cartella né un file .md.");
+  const base = isFile ? path.dirname(reale) : reale;
+  const nome = path.basename(reale);
 
   const home = os.homedir();
-  const radiceVolume = path.parse(reale).root;
-  if (uguale(reale, radiceVolume) || uguale(reale, home) || uguale(reale, path.dirname(home))) {
-    throw new ErroreProgetto("percorso-vietato", "Non si può collegare la radice di un disco o la cartella utente: scegli la cartella del progetto.");
+  const radiceVolume = path.parse(base).root;
+  if (uguale(base, radiceVolume) || uguale(base, home) || uguale(base, path.dirname(home))) {
+    throw new ErroreProgetto(
+      "percorso-vietato",
+      isFile ? MSG_FILE_HOME : "Non si può collegare la radice di un disco o la cartella utente: scegli la cartella del progetto.",
+    );
   }
   const vietati = WIN ? PERCORSI_VIETATI.win32 : PERCORSI_VIETATI.posix;
-  if (vietati.some((v) => dentroO(reale, v))) {
-    throw new ErroreProgetto("percorso-vietato", "Questa cartella è di sistema o di programmi: scegli la cartella del progetto.");
+  if (vietati.some((v) => dentroO(base, v))) {
+    throw new ErroreProgetto("percorso-vietato", "Questa cartella è di sistema o di programmi: scegli un'altra cartella.");
   }
 
-  const pre = await preflight(reale, opz.signal);
-  if (pre.fileCodice === 0) {
-    throw new ErroreProgetto("senza-codice", "La cartella è vuota o non contiene file di codice riconosciuti.");
-  }
-
-  const regole = await leggiRegoleIgnore(reale);
-  const mancanti = pre.pesanti.filter((rel) => !copertaDaIgnore(rel, regole));
-  if (mancanti.length) {
-    throw new ErroreProgetto("esclusioni-mancanti", `Il progetto contiene cartelle pesanti non escluse: ${mancanti.join(", ")}. ${MESSAGGIO_ESCLUSIONI}`, {
-      cartelle: mancanti,
-    });
-  }
-
-  const graphifyOut = await esiste(path.join(reale, "graphify-out"));
+  const regole = await leggiRegoleIgnore(base);
+  const graphifyOut = await esiste(path.join(base, "graphify-out"));
   const avvisi: string[] = [];
-  if (pre.parziale) avvisi.push(`Cartella molto grande: il controllo si è fermato a ${MAX_VOCI_PREFLIGHT} voci.`);
+  let fileCodice = 0;
+  let fileDoc = 0;
+  let tipoProposto: TipoCitta;
+  // D1: con documenti e attività in pausa si collegano solo cartelle di codice.
+  const soloCodice = !FUNZIONI.documenti && !FUNZIONI.attivita;
+
+  if (isFile) {
+    if (soloCodice) throw new ErroreProgetto("tipo-non-supportato", "Per ora AIdeaCity lavora solo con cartelle di codice.");
+    const est = (nome.split(".").pop() ?? "").toLowerCase();
+    if (!nome.includes(".") || !(ESTENSIONI_DOCUMENTO as readonly string[]).includes(est)) {
+      throw new ErroreProgetto("tipo-non-supportato", "Si può collegare solo un file .md oppure una cartella.");
+    }
+    if (escluso(nome) || fileContesto(nome)) {
+      throw new ErroreProgetto("tipo-non-supportato", "Questo file non si può collegare (escluso o file di contesto).");
+    }
+    if (st.size > MAX_BYTES_DOCUMENTO) {
+      throw new ErroreProgetto("grafo-troppo-grande", `Il file supera ${Math.round(MAX_BYTES_DOCUMENTO / 1024)} KB: dividilo in più note.`);
+    }
+    if (opz.tipo === "progetto") {
+      throw new ErroreProgetto("tipo-non-supportato", "Un file singolo può diventare solo una città di documenti o di attività.");
+    }
+    fileDoc = 1;
+    tipoProposto = monumentoPer([nome.replace(/\.[^.]+$/, "")]).modello !== "obelisco" ? "attivita" : "documenti";
+  } else {
+    const pre = await preflight(base, opz.signal);
+    fileCodice = pre.fileCodice;
+    fileDoc = pre.fileDocumento;
+    if (pre.parziale) avvisi.push(`Cartella molto grande: il controllo si è fermato a ${MAX_VOCI_PREFLIGHT} voci.`);
+    tipoProposto =
+      monumentoPer([nome]).modello !== "obelisco" ? "attivita"
+      : fileCodice >= 1 && fileCodice >= fileDoc ? "progetto"
+      : "documenti";
+    if (soloCodice) tipoProposto = "progetto";
+    const tipo = opz.tipo;
+    if (soloCodice && fileCodice === 0) throw new ErroreProgetto("senza-codice", MESSAGGIO_SOLO_CODICE);
+    if (!tipo && fileCodice === 0 && fileDoc === 0) {
+      throw new ErroreProgetto("senza-contenuto", "La cartella è vuota o non contiene né codice né documenti .md.");
+    }
+    if (tipo === "progetto" && fileCodice === 0) {
+      throw new ErroreProgetto("senza-codice", "La cartella è vuota o non contiene file di codice riconosciuti.");
+    }
+    if ((tipo === "documenti" || tipo === "attivita") && fileDoc === 0) {
+      throw new ErroreProgetto("senza-documenti", "La cartella non contiene documenti .md.");
+    }
+    // Le cartelle pesanti contano solo dove gira Graphify: tipo progetto (dichiarato o proposto senza tipo).
+    if ((tipo ?? tipoProposto) === "progetto") {
+      const mancanti = pre.pesanti.filter((rel) => !copertaDaIgnore(rel, regole));
+      if (mancanti.length) {
+        throw new ErroreProgetto("esclusioni-mancanti", `Il progetto contiene cartelle pesanti non escluse: ${mancanti.join(", ")}. ${MESSAGGIO_ESCLUSIONI}`, {
+          cartelle: mancanti,
+        });
+      }
+    }
+  }
+
   if (!copertaDaIgnore("graphify-out", regole)) {
-    avvisi.push("Graphify scrive la cartella graphify-out/ dentro il progetto: conviene aggiungerla al .gitignore.");
+    avvisi.push("L'app scrive la cartella graphify-out/ accanto ai file: conviene aggiungerla al .gitignore.");
   }
   if (graphifyOut) avvisi.push("graphify-out/ esiste già: verrà aggiornata.");
 
-  return { reale, nome: path.basename(reale), fileCodice: pre.fileCodice, gitignore: regole.gitignore, graphifyOut, avvisi };
+  const origine = isFile ? "file" : "cartella";
+  const fileCtx = nomeFileContesto({ tipo: origine, nome });
+  const presente = (await dentroRadice(base, fileCtx)) !== null;
+
+  return {
+    reale, nome, fileCodice, gitignore: regole.gitignore, graphifyOut, avvisi,
+    origine, base, fileDocumento: fileDoc, tipoProposto, contesto: { file: fileCtx, presente },
+  };
+}
+
+/**
+ * Valida la cartella di un progetto di codice (comportamento storico): sopra validaOrigine con tipo "progetto".
+ * Un file produce "non-directory" come prima.
+ */
+export async function validaPercorso(input: string, opz: { signal?: AbortSignal } = {}): Promise<PercorsoValido> {
+  try {
+    const v = await validaOrigine(input, { tipo: "progetto", signal: opz.signal });
+    return { reale: v.reale, nome: v.nome, fileCodice: v.fileCodice, gitignore: v.gitignore, graphifyOut: v.graphifyOut, avvisi: v.avvisi };
+  } catch (e) {
+    if (e instanceof ErroreProgetto && (e.codice === "tipo-non-supportato" || e.codice === "grafo-troppo-grande")) {
+      throw new ErroreProgetto("non-directory", "Il percorso indica un file, non una cartella.");
+    }
+    throw e;
+  }
+}
+
+// ---------- firma veloce (contratto P1 §5.5) ----------
+async function rigaFirma(assoluto: string, rel: string): Promise<string> {
+  try {
+    const st = await fs.lstat(assoluto);
+    return `${rel}|${st.size}|${st.mtimeMs}`;
+  } catch {
+    return `${rel}|assente`;
+  }
+}
+
+/**
+ * Firma veloce dei file rilevanti (solo metadati, nessun contenuto letto):
+ * - file: sha256("rel|size|mtimeMs" del file e del file di contesto).slice(0,16);
+ * - cartella: visita con i limiti del preflight dei file di codice (solo progetto) e dei documenti, più il contesto.
+ */
+export async function firmaOrigine(o: OrigineValida, tipo: TipoCitta, opz: { signal?: AbortSignal } = {}): Promise<string> {
+  const righe: string[] = [];
+  const fileCtx = o.contesto.file;
+  righe.push(await rigaFirma(path.join(o.base, fileCtx), fileCtx));
+  if (o.origine === "file") {
+    righe.push(await rigaFirma(o.reale, o.nome));
+  } else {
+    let voci = 0;
+    const coda: { rel: string; prof: number }[] = [{ rel: "", prof: 0 }];
+    visita: while (coda.length) {
+      controllaAnnullato(opz.signal);
+      const { rel, prof } = coda.shift()!;
+      let elenco;
+      try {
+        elenco = await fs.readdir(rel ? path.join(o.base, rel) : o.base, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      elenco.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+      for (const d of elenco) {
+        if (++voci > MAX_VOCI_PREFLIGHT) break visita;
+        const figlio = rel ? `${rel}/${d.name}` : d.name;
+        if (d.isSymbolicLink()) continue;
+        if (d.isDirectory()) {
+          if (ESCLUSE.has(d.name.toLowerCase())) continue;
+          if (prof + 1 < PROFONDITA_PREFLIGHT) coda.push({ rel: figlio, prof: prof + 1 });
+        } else if (d.isFile() && !escluso(figlio) && !fileContesto(figlio)) {
+          const rilevante = fileDocumento(figlio) || (tipo === "progetto" && fileDiCodice(figlio));
+          if (rilevante) righe.push(await rigaFirma(path.join(o.base, figlio), figlio));
+        }
+      }
+    }
+  }
+  righe.sort();
+  return createHash("sha256").update(righe.join("\n"), "utf8").digest("hex").slice(0, 16);
 }
 
 async function esiste(p: string): Promise<boolean> {
@@ -148,9 +289,12 @@ async function esiste(p: string): Promise<boolean> {
 const ESCLUSE = new Set<string>(ESCLUSIONI.cartelle.map((c) => c.toLowerCase()));
 const PESANTI = new Set<string>(CARTELLE_PESANTI.map((c) => c.toLowerCase()));
 
-async function preflight(radice: string, signal?: AbortSignal): Promise<{ fileCodice: number; pesanti: string[]; parziale: boolean }> {
+interface EsitoPreflight { fileCodice: number; fileDocumento: number; pesanti: string[]; parziale: boolean }
+
+async function preflight(radice: string, signal?: AbortSignal): Promise<EsitoPreflight> {
   let voci = 0;
   let fileCodice = 0;
+  let fileDoc = 0;
   let parziale = false;
   const pesanti: string[] = [];
   const coda: { rel: string; prof: number }[] = [{ rel: "", prof: 0 }];
@@ -168,7 +312,7 @@ async function preflight(radice: string, signal?: AbortSignal): Promise<{ fileCo
     for (const d of elenco) {
       if (++voci > MAX_VOCI_PREFLIGHT) {
         parziale = true;
-        return { fileCodice, pesanti, parziale };
+        return { fileCodice, fileDocumento: fileDoc, pesanti, parziale };
       }
       const figlio = rel ? `${rel}/${d.name}` : d.name;
       if (d.isSymbolicLink()) continue; // symlink e junction non si seguono
@@ -179,12 +323,13 @@ async function preflight(radice: string, signal?: AbortSignal): Promise<{ fileCo
           continue;
         }
         if (prof + 1 < PROFONDITA_PREFLIGHT) coda.push({ rel: figlio, prof: prof + 1 });
-      } else if (d.isFile() && fileDiCodice(figlio) && !escluso(figlio)) {
-        fileCodice++;
+      } else if (d.isFile() && !escluso(figlio)) {
+        if (fileDiCodice(figlio)) fileCodice++;
+        else if (fileDocumento(figlio) && !fileContesto(figlio)) fileDoc++;
       }
     }
   }
-  return { fileCodice, pesanti, parziale };
+  return { fileCodice, fileDocumento: fileDoc, pesanti, parziale };
 }
 
 // ---------- .gitignore (controllo testuale, §2.5) ----------

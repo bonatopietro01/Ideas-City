@@ -2,8 +2,9 @@
 // Funzioni pure: nessun accesso a rete, file o orologio (l'istante arriva come parametro).
 import { MAX_RIFIUTATE, normalizzaCitta, normTestoTappa, ricalcola } from "./mondo";
 import { slug } from "./parse-vault";
+import { monumentoPer } from "./monumenti";
 import { SOGLIA_JACCARD } from "./progetto";
-import type { Citta, Differenza, Lacuna, Progetto, Proposta, Quartiere, StatoTappa, Tappa } from "./types";
+import type { Citta, Differenza, Lacuna, MonumentoProgetto, Progetto, Proposta, Quartiere, StatoTappa, Tappa } from "./types";
 
 // FNV-1a a 32 bit sui byte UTF-8, in base 36
 export function hash36(s: string): string {
@@ -45,6 +46,12 @@ function dataLeggibile(adesso: string): string {
   const d = new Date(adesso);
   return Number.isNaN(d.getTime()) ? adesso.slice(0, 10) : d.toLocaleDateString("it-IT");
 }
+
+const daVoce = (v: { id: string; modello: MonumentoProgetto["modello"]; etichetta: string }): MonumentoProgetto => ({
+  voce: v.id,
+  modello: v.modello,
+  etichetta: v.etichetta,
+});
 
 const LACUNA_SPARITO: Lacuna = { tipo: "fermo", testo: "Non trovato nell'ultima analisi" };
 
@@ -112,6 +119,7 @@ function campiCambiati(v: Progetto, n: Progetto, abbinamenti: Record<string, str
   const rv = (v.relazioni ?? []).map((r) => r.verso);
   const rn = (n.relazioni ?? []).map((r) => abbinamenti[r.verso] ?? r.verso);
   if (!stessiInsiemi(rv, rn)) campi.push("collegamenti");
+  if (n.monumento && v.monumento?.voce !== n.monumento.voce) campi.push("monumento");
   return campi;
 }
 
@@ -134,7 +142,8 @@ export function confrontaRianalisi(c: Citta, nuova: Proposta): { differenze: Dif
     if (campi.length) differenze.push({ id: `aggiornato:${v.id}`, tipo: "aggiornato", edificio: v.id, nome: v.nome, campi, predefinita: true });
   }
   for (const v of c.progetti) {
-    if (!v.analisi || abbinatiVecchi.has(v.id)) continue;
+    // un palazzo nascosto non abbinato non produce "sparito"
+    if (!v.analisi || v.nascosto || abbinatiVecchi.has(v.id)) continue;
     differenze.push({ id: `sparito:${v.id}`, tipo: "sparito", edificio: v.id, nome: v.nome, predefinita: true });
   }
   return { differenze, abbinamenti };
@@ -143,7 +152,7 @@ export function confrontaRianalisi(c: Citta, nuova: Proposta): { differenze: Dif
 // ---------- applicazione ----------
 // Tappe: restano quelle dell'utente; le vecchie "analisi" ritrovate prendono lo stato più avanzato;
 // le nuove uguali a una tappa utente o rifiutata dall'utente si scartano; le vecchie "analisi" sparite
-// restano solo se fatte. Ordine: quello attuale, poi le tappe nuove dell'analisi nell'ordine proposto.
+// restano tutte come storico (C11.3). Ordine: quello attuale, poi le tappe nuove dell'analisi nell'ordine proposto.
 function unisciTappe(attuali: Tappa[], nuove: Tappa[], rifiutate: string[] = []): Tappa[] {
   const utente = new Set(attuali.filter((t) => t.origine !== "analisi").map((t) => norm(t.t)));
   const scartate = new Set(rifiutate);
@@ -165,7 +174,7 @@ function unisciTappe(attuali: Tappa[], nuove: Tappa[], rifiutate: string[] = [])
     if (nuova && !usate.has(k)) {
       usate.add(k);
       r.push({ ...nuova, s: piuAvanzato(t.s, nuova.s) });
-    } else if (!nuova && t.s === "fatto") r.push(t);
+    } else if (!nuova) r.push(t);
   }
   for (const [k, t] of perTesto) if (!usate.has(k)) r.push(t);
   return r;
@@ -212,7 +221,8 @@ export function applicaRianalisi(c: Citta, nuova: Proposta, abbinamenti: Record<
       const giaPresente = v.analisi.lacune.some((l) => chiaveLacuna(l) === chiaveLacuna(LACUNA_SPARITO));
       return ricalcola({ ...v, analisi: { ...v.analisi, lacune: giaPresente ? v.analisi.lacune : [...v.analisi.lacune, LACUNA_SPARITO] } });
     }
-    if (!scelte.has(`aggiornato:${v.id}`)) return v;
+    // segnali: misura del codice, si aggiornano sempre (contratto focus-graphify §3); livelloUtente e idee restano da `v`
+    if (!scelte.has(`aggiornato:${v.id}`)) return n.analisi?.segnali ? { ...v, analisi: { ...v.analisi, segnali: n.analisi.segnali } } : v;
     const base = v.analisi.base;
     const na = n.analisi;
     const rel = relazioniNuove(n, v.id);
@@ -220,9 +230,17 @@ export function applicaRianalisi(c: Citta, nuova: Proposta, abbinamenti: Record<
     const collegamenti = [...new Set([...v.collegamenti.filter((x) => !vecchiColl.has(x)), ...collegamentiNuovi(n, v.id), ...rel.map((r) => r.verso)])];
     const { relazioni: _vecchie, ...senzaRelazioni } = v;
     void _vecchie;
+    // nascosto, idee (con integrazione) e il resto dei campi utente restano da `v`
+    const rinominato = v.nome !== base.nome;
+    const etichette = na?.etichette;
+    const monumento: MonumentoProgetto | undefined = n.monumento
+      ? rinominato
+        ? daVoce(monumentoPer(v.nome.trim() ? [v.nome, ...(etichette ?? [])] : [c.nome, c.ambito])) // come monumentoDi
+        : n.monumento
+      : v.monumento;
     const q: Progetto = {
       ...senzaRelazioni,
-      nome: v.nome === base.nome ? n.nome : v.nome,
+      nome: rinominato ? v.nome : n.nome,
       breve: v.breve === base.breve ? n.breve : v.breve,
       livello: v.livello === base.livello ? n.livello : v.livello,
       prossimo: v.prossimo === base.prossimo ? n.prossimo : v.prossimo,
@@ -231,6 +249,7 @@ export function applicaRianalisi(c: Citta, nuova: Proposta, abbinamenti: Record<
       tappe: unisciTappe(v.tappe, n.tappe, v.analisi.rifiutate),
       registro: [...v.registro, `${data} · Rianalizzato`],
       ...(rel.length ? { relazioni: rel } : {}),
+      ...(monumento ? { monumento } : {}),
       analisi: {
         genere: na?.genere ?? v.analisi.genere,
         mvp: na?.mvp ?? v.analisi.mvp,
@@ -240,6 +259,8 @@ export function applicaRianalisi(c: Citta, nuova: Proposta, abbinamenti: Record<
         base: na?.base ?? { nome: n.nome, breve: n.breve, livello: n.livello, prossimo: n.prossimo },
         aggiornata: adesso,
         ...(v.analisi.rifiutate?.length ? { rifiutate: v.analisi.rifiutate } : {}),
+        ...(etichette ? { etichette: [...etichette] } : {}),
+        ...(na?.segnali ? { segnali: na.segnali } : {}),
       },
     };
     return ricalcola(q);
@@ -270,12 +291,18 @@ export function applicaRianalisi(c: Citta, nuova: Proposta, abbinamenti: Record<
   const o = nuova.origine;
   const origine = o
     ? c.origine
-      ? { ...c.origine, analizzato: o.analizzato, impronta: o.impronta, graphify: o.graphify, deploy: o.deploy, evidenze: o.evidenze }
+      ? {
+          ...c.origine,
+          analizzato: o.analizzato, impronta: o.impronta, graphify: o.graphify, deploy: o.deploy, evidenze: o.evidenze,
+          ...(o.contenuto ? { contenuto: o.contenuto } : {}),
+          ...(o.firma ? { firma: o.firma } : {}),
+          ...(o.grafo ? { grafo: o.grafo } : {}),
+        }
       : o
     : c.origine;
 
-  // normalizzaCitta tiene le relazioni solo verso edifici presenti e collegati
-  return normalizzaCitta({ ...c, quartieri, progetti, origine });
+  // normalizzaCitta tiene le relazioni solo verso edifici presenti e collegati; il contesto riletto sostituisce il vecchio
+  return normalizzaCitta({ ...c, quartieri, progetti, origine, ...(nuova.contesto ? { contesto: nuova.contesto } : {}) });
 }
 
 // Dopo "Aiutami a costruire": le tappe restituite perdono `origine`; la si recupera per testo uguale

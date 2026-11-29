@@ -5,25 +5,26 @@ import { useEffect, useRef, useState } from "react";
 import type { Vista } from "./city-scene";
 import type { ScenaMondo } from "./world-scene";
 import { importaJson } from "@/lib/import-legacy";
-import { creaCitta, eliminaCitta, nuovoId, unisci } from "@/lib/mondo";
+import { eliminaCitta, nuovoId, unisci } from "@/lib/mondo";
+import { cittaInPausa } from "@/lib/funzioni";
 import { punteggio } from "@/lib/score";
 import { AMBITI, STILI } from "@/lib/stili";
-import { Ambito, Mondo, Stile } from "@/lib/types";
-import { BadgeAmbito, Modale, SceltaAmbito, SceltaStile } from "./ui";
+import { Mondo } from "@/lib/types";
+import { BadgeAmbito, Modale } from "./ui";
 import { Riepilogo } from "./Riepilogo";
 
-export function MondoView({ mondo, onMondo, onApri, onCollega, ai, iniziale }: {
+export function MondoView({ mondo, onMondo, onApri, onNuovaCitta, onRianalizzaTutte, iniziale }: {
   mondo: Mondo;
   onMondo: (m: Mondo) => void;
   onApri: (id: string) => void;
-  onCollega: () => void;
-  ai: boolean;
+  onNuovaCitta: () => void;
+  /** città con origine e senza modello 2, da rianalizzare una alla volta */
+  onRianalizzaTutte: (ids: string[]) => void;
   /** città da cui si torna: la camera vola di nuovo su di lei */
   iniziale?: string;
 }) {
   const [scelte, setScelte] = useState<string[]>([]);
   const [nomeFusa, setNomeFusa] = useState("");
-  const [nuova, setNuova] = useState<null | { nome: string; ambito: Ambito; stile: Stile }>(null);
   const [daEliminare, setDaEliminare] = useState<string | null>(null);
   const [riepilogo, setRiepilogo] = useState(false);
   const [avvisoEsporta, setAvvisoEsporta] = useState(false);
@@ -98,10 +99,10 @@ export function MondoView({ mondo, onMondo, onApri, onCollega, ai, iniziale }: {
     if (sel && !mondo.citta.some((c) => c.id === sel)) setSel(null);
   }, [mondo, sel]);
 
-  const modaleAperta = !!nuova || !!daEliminare || riepilogo || avvisoEsporta;
+  const modaleAperta = !!daEliminare || riepilogo || avvisoEsporta;
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
-      // anche la modale "Collega un progetto" (aperta da page.tsx) gestisce Escape da sola
+      // anche la modale "Nuova città" (aperta da page.tsx) gestisce Escape da sola
       if (e.key !== "Escape" || modaleAperta || !selRef.current || document.querySelector(".velo")) return;
       setSel(null);
       scena.current?.vistaMondo();
@@ -111,6 +112,10 @@ export function MondoView({ mondo, onMondo, onApri, onCollega, ai, iniziale }: {
   }, [modaleAperta]);
 
   // il file esportato contiene i percorsi delle cartelle collegate: prima lo si dice
+  // le città in pausa (D2) non si rianalizzano: si saltano e si contano a parte
+  const daRianalizzare = mondo.citta.filter((c) => c.origine && c.modello !== 2 && !cittaInPausa(c));
+  const inPausa = mondo.citta.filter((c) => c.origine && c.modello !== 2 && cittaInPausa(c)).length;
+  const senzaOrigine = mondo.citta.filter((c) => !c.origine && c.modello !== 2).length;
   const conPercorsi = mondo.citta.filter((c) => c.origine).map((c) => c.origine!.percorso);
   function esporta() {
     setAvvisoEsporta(false);
@@ -163,8 +168,13 @@ export function MondoView({ mondo, onMondo, onApri, onCollega, ai, iniziale }: {
           <button className="btn" type="button" onClick={() => setRiepilogo(true)} disabled={!mondo.citta.length}>Riepilogo</button>
           <button className="btn" type="button" onClick={() => (conPercorsi.length ? setAvvisoEsporta(true) : esporta())} disabled={!mondo.citta.length}>Esporta</button>
           {sceltaFile}
-          <button className="btn" type="button" onClick={() => setNuova({ nome: "", ambito: "personale", stile: "campagna" })}>Nuova città</button>
-          <button className="btn primario" type="button" onClick={onCollega}>Collega un progetto</button>
+          {daRianalizzare.length > 0 && (
+            <button className="btn" type="button" onClick={() => onRianalizzaTutte(daRianalizzare.map((c) => c.id))}
+              title={senzaOrigine ? `${senzaOrigine} città senza cartella verranno saltate` : undefined}>Rianalizza tutte con il nuovo modello</button>
+          )}
+          {daRianalizzare.length > 0 && inPausa > 0 && <span className="sotto">{inPausa === 1 ? "1 città in pausa verrà saltata" : `${inPausa} città in pausa verranno saltate`}</span>}
+          {daRianalizzare.length > 0 && senzaOrigine > 0 && <span className="sotto">{senzaOrigine === 1 ? "1 città senza cartella verrà saltata" : `${senzaOrigine} città senza cartella verranno saltate`}</span>}
+          <button className="btn primario" type="button" onClick={onNuovaCitta}>Nuova città</button>
         </div>
         {ripristino && (
           <div className={`${ripristino.tipo === "ok" ? "ok-box" : "errore-box"} mondo-messaggio`} role={ripristino.tipo === "ok" ? "status" : "alert"}>
@@ -195,9 +205,9 @@ export function MondoView({ mondo, onMondo, onApri, onCollega, ai, iniziale }: {
 
       {mondo.citta.length === 0 ? (
         <div className="nessuna">
-          <p>Non hai ancora nessuna città.</p>
-          <button className="btn primario" type="button" onClick={onCollega}>Collega un progetto</button>
-          <p className="nota">Scegli la cartella di un progetto: le sue feature diventano palazzi. Puoi anche creare una città vuota o ripristinarne una da un file .json.</p>
+          <p>Crea la prima città dalla cartella di un progetto di codice.</p>
+          <button className="btn primario" type="button" onClick={onNuovaCitta}>Nuova città</button>
+          <p className="nota">Puoi anche ripristinare le tue città da un file .json.</p>
         </div>
       ) : (
         <aside className="mondo-lista" aria-label="Le tue città">
@@ -207,20 +217,21 @@ export function MondoView({ mondo, onMondo, onApri, onCollega, ai, iniziale }: {
             {mondo.citta.map((c) => {
               const pt = punteggio(c);
               const scelta = sel === c.id;
+              const pausa = cittaInPausa(c);
               return (
                 <li key={c.id} className={`${scelta ? "attiva" : ""}${scelte.includes(c.id) ? " scelta" : ""}`} style={{ ["--c" as string]: AMBITI[c.ambito].colore }}>
                   <button className="mondo-citta" type="button" aria-pressed={scelta} onClick={() => scegli(c.id)}
                     aria-label={scelta ? `Entra in ${c.nome}` : `Raggiungi ${c.nome} nel mondo`}>
                     <i aria-hidden="true" />
                     <span className="nome">
-                      <b>{c.nome}</b>
-                      <small>{c.stili.map((s) => STILI[s].nome).join(" + ")} · {c.progetti.length} edifici</small>
+                      <b>{c.nome}{pausa && <span className="pill in-pausa">In pausa</span>}</b>
+                      <small>{c.stili.map((s) => STILI[s].nome).join(" + ")} · {c.progetti.filter((p) => !p.nascosto).length} palazzi</small>
                     </span>
                     <span className="pt">{pt.totale}<small>punti</small></span>
                   </button>
                   <div className="riga">
                     <BadgeAmbito ambito={c.ambito} />
-                    <label className="opzione piccola"><input type="checkbox" checked={scelte.includes(c.id)} onChange={() => tocca(c.id)} />Unisci</label>
+                    <label className="opzione piccola" title={pausa ? "In pausa" : undefined}><input type="checkbox" checked={scelte.includes(c.id)} disabled={pausa} onChange={() => tocca(c.id)} />Unisci</label>
                     {scelta && <button className="link" type="button" onClick={() => onApri(c.id)}>Entra</button>}
                     <button className="link pericolo" type="button" onClick={() => setDaEliminare(c.id)}>Elimina</button>
                   </div>
@@ -238,25 +249,10 @@ export function MondoView({ mondo, onMondo, onApri, onCollega, ai, iniziale }: {
         <button className="mondo-reset" type="button" onClick={() => { setSel(null); scena.current?.vistaMondo(); }}>Vista mondo</button>
       )}
 
-      {nuova && (
-        <Modale titolo="Nuova città" onChiudi={() => setNuova(null)}>
-          <form className="modulo" onSubmit={(e) => {
-            e.preventDefault();
-            onMondo({ ...mondo, citta: [...mondo.citta, creaCitta(nuova.nome.trim() || `Città ${AMBITI[nuova.ambito].nome}`, nuova.ambito, nuova.stile)] });
-            setNuova(null);
-          }}>
-            <label>Nome<input value={nuova.nome} onChange={(e) => setNuova({ ...nuova, nome: e.target.value })} placeholder="Es. Città del mare" /></label>
-            <label>Ambito<SceltaAmbito valore={nuova.ambito} onChange={(a) => setNuova({ ...nuova, ambito: a, stile: AMBITI[a].stile })} /></label>
-            <div><span className="etichetta">Stile delle case</span><SceltaStile valore={nuova.stile} onChange={(s) => setNuova({ ...nuova, stile: s })} colore={AMBITI[nuova.ambito].colore} /></div>
-            <button className="btn primario" type="submit">Crea la città</button>
-          </form>
-        </Modale>
-      )}
-
       {daEliminare && (
         <Modale titolo="Eliminare la città?" onChiudi={() => setDaEliminare(null)}>
           <div className="modulo">
-            <p><b>{mondo.citta.find((c) => c.id === daEliminare)?.nome}</b> e tutti i suoi edifici verranno eliminati. Non si può annullare: se vuoi tenerne una copia, usa prima Esporta.</p>
+            <p><b>{mondo.citta.find((c) => c.id === daEliminare)?.nome}</b> e tutti i suoi palazzi verranno eliminati dall&apos;app (i file sul computer non si toccano). Non si può annullare: se vuoi tenerne una copia, usa prima Esporta.</p>
             <div className="azioni-riga">
               <button className="btn" type="button" onClick={() => setDaEliminare(null)}>Annulla</button>
               <button className="btn pericolo" type="button" onClick={() => { onMondo(eliminaCitta(mondo, daEliminare)); setScelte((s) => s.filter((x) => x !== daEliminare)); setDaEliminare(null); }}>Elimina</button>
@@ -279,7 +275,7 @@ export function MondoView({ mondo, onMondo, onApri, onCollega, ai, iniziale }: {
         </Modale>
       )}
 
-      {riepilogo && <Riepilogo citta={mondo.citta} ai={ai} onChiudi={() => setRiepilogo(false)} />}
+      {riepilogo && <Riepilogo citta={mondo.citta} onChiudi={() => setRiepilogo(false)} />}
     </div>
   );
 }

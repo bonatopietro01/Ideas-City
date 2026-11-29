@@ -9,7 +9,26 @@ export const AMBITI: Record<Ambito, { nome: string; colore: string; stile: Stile
   "tempo-libero": { nome: "Tempo libero", colore: "#2bb3a3", stile: "mare", desc: "Sport, viaggi, hobby, amici" },
 };
 
-export type Tetto = "piatto" | "terrazza" | "spiovente" | "cupola" | "vetro";
+export type Tetto = "piatto" | "terrazza" | "spiovente" | "cupola" | "vetro"
+  | "paglia" | "igloo" | "ghiaccio" | "pagoda" | "cipolla" | "gradoni" | "timpano";
+
+/** Sagome dei palazzi degli stili "amplificati" (D8/R11), una per fascia di livello. */
+export type FormaPalazzo = "blocco" | "capanna" | "igloo" | "torre-ghiaccio" | "pagoda" | "isba" | "cremlino" | "grattacielo" | "romano" | "gotico" | "rinascimentale";
+export type Decoro = "boma" | "granaio" | "iceberg" | "lanterna" | "paifang" | "stagno" | "lampione" | "taxi" | "insegna" | "statua" | "fontana";
+export type TipoAlbero = "cono" | "palma" | "pino" | "tondo"
+  | "acacia" | "baobab" | "pino-neve" | "bambu" | "ciliegio" | "betulla" | "cipresso" | "pino-marittimo";
+
+export interface Amplificato {
+  forma: [basso: FormaPalazzo, medio: FormaPalazzo, alto: FormaPalazzo]; // livello effettivo 0-1 / 2-3 / 4-5
+  tetto: [Tetto, Tetto, Tetto];
+  facciata: "fango" | "ghiaccio" | "legno-rosso" | "fasce" | "vetro-specchio" | "pietra";
+  decori: Decoro[];
+  alberi: TipoAlbero[]; // il primo è quello di default
+  cielo?: "aurora"; // ferma con prefers-reduced-motion
+  neve?: boolean;
+  terreno2?: string; // seconda tinta del terreno (savana: rosso)
+  attrezzi?: "legno" | "ghiaccio"; // variante di gru e impalcature (C11.7)
+}
 
 export interface DefStile {
   nome: string;
@@ -23,7 +42,8 @@ export interface DefStile {
   terreno: string;
   piazza: string;
   cielo: string;
-  albero: "cono" | "palma" | "pino" | "tondo";
+  albero: TipoAlbero;
+  amplificato?: Amplificato;
 }
 
 export const STILI: Record<Stile, DefStile> = {
@@ -57,6 +77,78 @@ export const STILI: Record<Stile, DefStile> = {
     muro: null, bordo: "#1f2a33", finestraAccesa: "#fff3a6", finestraSpenta: "#2e2440",
     tetto: "cupola", coloreTetto: "#f2b632", terreno: "#a6c98d", piazza: "#efe1f0", cielo: "#d3d6f0", albero: "tondo",
   },
+  savana: {
+    nome: "Savana", desc: "Capanne di fango e paglia, acacie e baobab",
+    muro: "#b9743f", bordo: "#7a3e1d", finestraAccesa: "#ffc46b", finestraSpenta: "#4a2a15",
+    tetto: "paglia", coloreTetto: "#d9b45a", terreno: "#cf9b52", piazza: "#e2b97c", cielo: "#f3d9a4", albero: "acacia",
+    amplificato: {
+      forma: ["capanna", "blocco", "blocco"], tetto: ["paglia", "paglia", "paglia"], facciata: "fango",
+      decori: ["boma", "granaio"], alberi: ["acacia", "baobab"], terreno2: "#b5532f", attrezzi: "legno",
+    },
+  },
+  polo: {
+    nome: "Polo Nord", desc: "Igloo, torri di ghiaccio e aurora boreale",
+    muro: "#dff2fb", bordo: "#5fb4dc", finestraAccesa: "#bff0ff", finestraSpenta: "#6c93a8",
+    tetto: "ghiaccio", coloreTetto: "#bfe9fb", terreno: "#eef4f8", piazza: "#d6e6ef", cielo: "#8fb4d6", albero: "pino-neve",
+    amplificato: {
+      forma: ["igloo", "torre-ghiaccio", "torre-ghiaccio"], tetto: ["igloo", "ghiaccio", "ghiaccio"], facciata: "ghiaccio",
+      decori: ["iceberg"], alberi: ["pino-neve"], cielo: "aurora", neve: true, attrezzi: "ghiaccio",
+    },
+  },
+  cinese: {
+    nome: "Cinese", desc: "Pagode con gronde all'insù, lanterne e giardini",
+    muro: "#f1e4c8", bordo: "#b8322a", finestraAccesa: "#ffcf6b", finestraSpenta: "#5a2a20",
+    tetto: "pagoda", coloreTetto: "#2f7d5b", terreno: "#9fc27f", piazza: "#e3d6bd", cielo: "#cfe0e8", albero: "bambu",
+    amplificato: {
+      forma: ["pagoda", "pagoda", "pagoda"], tetto: ["pagoda", "pagoda", "pagoda"], facciata: "legno-rosso",
+      decori: ["lanterna", "paifang", "stagno"], alberi: ["bambu", "ciliegio"],
+    },
+  },
+  russo: {
+    nome: "Russo", desc: "Cupole a cipolla, mura a fasce e isbe di legno",
+    muro: "#f4efe6", bordo: "#b23a2c", finestraAccesa: "#ffd27a", finestraSpenta: "#4a3a34",
+    tetto: "cipolla", coloreTetto: "#e3b23c", terreno: "#b9c9a8", piazza: "#e6e1d8", cielo: "#cad8e6", albero: "betulla",
+    amplificato: {
+      forma: ["isba", "cremlino", "cremlino"], tetto: ["spiovente", "cipolla", "cipolla"], facciata: "fasce",
+      decori: ["lampione"], alberi: ["betulla", "pino-neve"], neve: true,
+    },
+  },
+  americano: {
+    nome: "Americano", desc: "Grattacieli a specchio, art déco e taxi gialli",
+    muro: "#7f9fb8", bordo: "#2a3440", finestraAccesa: "#ffe9a8", finestraSpenta: "#3d5468",
+    tetto: "gradoni", coloreTetto: "#c9ced3", terreno: "#93b27d", piazza: "#c9c9c4", cielo: "#b8d4ee", albero: "tondo",
+    amplificato: {
+      forma: ["blocco", "grattacielo", "grattacielo"], tetto: ["piatto", "gradoni", "gradoni"], facciata: "vetro-specchio",
+      decori: ["taxi", "insegna"], alberi: ["tondo"],
+    },
+  },
+  italiano: {
+    nome: "Italiano", desc: "Colonne, archi gotici, cupole e cipressi",
+    muro: "#e6d3b0", bordo: "#9a7b55", finestraAccesa: "#ffd98a", finestraSpenta: "#5c4a36",
+    tetto: "timpano", coloreTetto: "#b5563a", terreno: "#b4c486", piazza: "#e8dcc2", cielo: "#cfe3f0", albero: "cipresso",
+    amplificato: {
+      forma: ["romano", "gotico", "rinascimentale"], tetto: ["timpano", "timpano", "cupola"], facciata: "pietra",
+      decori: ["statua", "fontana"], alberi: ["cipresso", "pino-marittimo"],
+    },
+  },
+};
+
+/** Fascia di livello effettivo: 0-1 → 0, 2-3 → 1, 4-5 → 2. */
+export function fascia(lv: number): 0 | 1 | 2 {
+  return lv <= 1 ? 0 : lv <= 3 ? 1 : 2;
+}
+/** Sagoma del palazzo per livello (solo stili amplificati; gli altri: "blocco"). */
+export function formaDi(def: DefStile, lv: number): FormaPalazzo {
+  return def.amplificato?.forma[fascia(lv)] ?? "blocco";
+}
+/** Tetto per livello: negli stili amplificati cambia con la fascia. */
+export function tettoDi(def: DefStile, lv: number): Tetto {
+  return def.amplificato?.tetto[fascia(lv)] ?? def.tetto;
+}
+/** Tetto semplificato della vista mondo (cinque geometrie istanziate). */
+export const TETTO_MONDO: Record<Tetto, "piatto" | "terrazza" | "spiovente" | "cupola" | "vetro"> = {
+  piatto: "piatto", terrazza: "terrazza", spiovente: "spiovente", cupola: "cupola", vetro: "vetro",
+  paglia: "spiovente", igloo: "cupola", ghiaccio: "vetro", pagoda: "spiovente", cipolla: "cupola", gradoni: "piatto", timpano: "spiovente",
 };
 
 export const ELENCO_AMBITI = Object.keys(AMBITI) as Ambito[];

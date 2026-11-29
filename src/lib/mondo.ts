@@ -2,9 +2,11 @@
 // Tutte le funzioni sono pure: ricevono e restituiscono nuovi oggetti.
 import { lacuneLocali, livelloAttivita } from "./parse-vault";
 import { AMBITI, ELENCO_STILI } from "./stili";
+import { MODELLI_NOTI, monumentoDi, monumentoPer } from "./monumenti";
 import {
-  AnalisiEdificio, Ambito, Citta, Evidenza, Idea, IdeaProposta, Lacuna, Mondo, OrigineCartella, PALETTE, Progetto, Proposta,
-  Relazione, StatoDeploy, Stile, Tappa, TipoEdificio,
+  AnalisiEdificio, Ambito, Citta, ContenutoOrigine, ContestoCitta, ContestoLetto, Evidenza, Idea, IdeaProposta, IntegrazioneIdea,
+  Lacuna, Mondo, MonumentoProgetto, OrigineCartella, PALETTE, Progetto, Proposta, Relazione, StatoDeploy, StatoGrafo, Stile, Tappa,
+  SegnaliEdificio, TipoCitta, TipoEdificio,
 } from "./types";
 
 export const oggi = () => new Date().toISOString().slice(0, 10);
@@ -75,7 +77,36 @@ function normAnalisi(x: unknown): AnalisiEdificio | undefined {
     base: { nome: b.nome as string, breve: str(b.breve) ? b.breve : "", livello: livello05(b.livello), prossimo: str(b.prossimo) ? b.prossimo : "" },
     aggiornata: str(x.aggiornata) ? x.aggiornata : "",
     ...rifiutateValide(x.rifiutate),
+    ...etichetteValide(x.etichette),
+    ...segnaliValidi(x.segnali),
   };
+}
+
+// Segnali del palazzo (contratto focus-graphify §3): tutti i numeri finiti e >= 0, array di stringhe (max 5)
+const CAMPI_NUM_SEGNALI = ["file", "nodi", "grado", "todo", "ni", "stub", "coperti", "incompletiN"] as const;
+const CAMPI_LISTA_SEGNALI = ["incompleti", "conTodo", "senzaTest", "principali"] as const;
+function segnaliValidi(x: unknown): { segnali?: SegnaliEdificio } {
+  if (!ogg(x)) return {};
+  const out: Record<string, unknown> = {};
+  for (const k of CAMPI_NUM_SEGNALI) {
+    const v = x[k];
+    if (typeof v !== "number" || !Number.isFinite(v) || v < 0) return {};
+    out[k] = v;
+  }
+  for (const k of CAMPI_LISTA_SEGNALI) {
+    const v = x[k];
+    if (!Array.isArray(v) || !v.every((s) => typeof s === "string")) return {};
+    out[k] = v.slice(0, 5);
+  }
+  return { segnali: out as unknown as SegnaliEdificio };
+}
+
+const COLLOCAZIONI = new Set(["passo", "nuovo", "mvp", "dopo"]);
+
+export const MAX_ETICHETTE = 20;
+function etichetteValide(x: unknown): { etichette?: string[] } {
+  if (!Array.isArray(x)) return {};
+  return { etichette: x.filter(str).slice(0, MAX_ETICHETTE) };
 }
 
 // Testo di una tappa normalizzato per i confronti (rianalisi, tappe rifiutate)
@@ -89,14 +120,32 @@ function rifiutateValide(x: unknown): { rifiutate?: string[] } {
   return r.length ? { rifiutate: r } : {};
 }
 
-// Cartella collegata: richiede tipo "cartella" e percorso, nome, analizzato non vuoti; altrimenti scarta
+const TIPI_CITTA = new Set<TipoCitta>(["progetto", "documenti", "attivita"]);
+const CONTENUTI = new Set<ContenutoOrigine>(["codice", "documenti", "misto"]);
+const MOTORI = new Set<StatoGrafo["motore"]>(["graphify", "documenti", "misto"]);
+const num = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
+const strArr = (x: unknown): x is string[] => Array.isArray(x) && x.every(str);
+export const tipoValido = (x: unknown): TipoCitta | undefined => (TIPI_CITTA.has(x as TipoCitta) ? (x as TipoCitta) : undefined);
+
+// Stato del grafo dell'app: solo sotto graphify-out/aideacity/, senza "..", con conteggi finiti
+function normGrafo(x: unknown): StatoGrafo | undefined {
+  if (!ogg(x) || !MOTORI.has(x.motore as StatoGrafo["motore"])) return undefined;
+  const { file, aggiornato, impronta, nodi, link, html } = x;
+  if (!str(file) || !file.startsWith("graphify-out/aideacity/") || file.includes("..") || file.includes("\\")) return undefined;
+  if (!str(aggiornato) || !str(impronta) || !num(nodi) || !num(link)) return undefined;
+  return { motore: x.motore as StatoGrafo["motore"], file, aggiornato, impronta, nodi, link, ...(str(html) ? { html } : {}) };
+}
+
+// Cartella o file collegato: richiede tipo valido e percorso, nome, analizzato non vuoti; altrimenti scarta.
+// I sottocampi nuovi non validi si scartano singolarmente, il resto dell'origine si conserva.
 function normOrigine(x: unknown): OrigineCartella | undefined {
-  if (!ogg(x) || x.tipo !== "cartella") return undefined;
-  const { percorso, nome, analizzato, impronta, graphify, evidenze } = x;
+  if (!ogg(x) || (x.tipo !== "cartella" && x.tipo !== "file")) return undefined;
+  const { percorso, nome, analizzato, impronta, graphify, evidenze, contenuto, firma } = x;
   if (!str(percorso) || !percorso || !str(nome) || !nome || !str(analizzato) || !analizzato) return undefined;
   const deploy = deployValido(x.deploy);
+  const grafo = x.grafo === undefined ? undefined : normGrafo(x.grafo);
   return {
-    tipo: "cartella",
+    tipo: x.tipo,
     percorso,
     nome,
     analizzato,
@@ -104,7 +153,46 @@ function normOrigine(x: unknown): OrigineCartella | undefined {
     ...(str(graphify) ? { graphify } : {}),
     ...(deploy ? { deploy } : {}),
     ...(Array.isArray(evidenze) ? { evidenze: evidenzeValide(evidenze) } : {}),
+    ...(CONTENUTI.has(contenuto as ContenutoOrigine) ? { contenuto: contenuto as ContenutoOrigine } : {}),
+    ...(str(firma) ? { firma } : {}),
+    ...(grafo ? { grafo } : {}),
   };
+}
+
+// ---------- contesto (CONTESTO.md letto) ----------
+function datiContestoValidi(x: unknown): ContestoLetto | null {
+  if (!ogg(x) || x.formato !== 1) return null;
+  if (!str(x.obiettivo) || !strArr(x.mvp) || !str(x.prossimo) || !strArr(x.fuoriMvp) || typeof x.valido !== "boolean") return null;
+  if (!Array.isArray(x.milestone) || !Array.isArray(x.errori)) return null;
+  const okM = x.milestone.every(
+    (m) => ogg(m) && str(m.id) && str(m.titolo) && str(m.criterio) && typeof m.fatta === "boolean" && num(m.riga) && (m.palazzo === undefined || str(m.palazzo)),
+  );
+  const okE = x.errori.every(
+    (e) => ogg(e) && num(e.riga) && str(e.codice) && (e.gravita === "errore" || e.gravita === "avviso") && str(e.messaggio),
+  );
+  if (!okM || !okE) return null;
+  const tipo = tipoValido(x.tipo);
+  return {
+    formato: 1,
+    ...(tipo ? { tipo } : {}),
+    ...(str(x.nome) ? { nome: x.nome } : {}),
+    obiettivo: x.obiettivo,
+    mvp: x.mvp,
+    milestone: x.milestone as ContestoLetto["milestone"],
+    prossimo: x.prossimo,
+    fuoriMvp: x.fuoriMvp,
+    errori: x.errori as ContestoLetto["errori"],
+    valido: x.valido,
+  };
+}
+
+// Il contesto si scarta solo se il nome del file non è valido; dati non validi → null (mai l'intero contesto)
+export function normContesto(x: unknown): ContestoCitta | undefined {
+  if (!ogg(x) || !str(x.file)) return undefined;
+  const file = x.file;
+  const nomeOk = file === "CONTESTO.md" || (file.endsWith(".contesto.md") && file.length > ".contesto.md".length);
+  if (!nomeOk || file.includes("/") || file.includes("\\")) return undefined;
+  return { file, impronta: str(x.impronta) ? x.impronta : null, letto: str(x.letto) ? x.letto : "", dati: datiContestoValidi(x.dati) };
 }
 
 const relazioniValide = (x: unknown, id: string): Relazione[] =>
@@ -123,14 +211,33 @@ function normTappa(t: Tappa): Tappa {
 
 // Idea: i campi opzionali della fase idee restano solo se validi
 function normIdea(i: Idea): Idea {
-  if (!ogg(i) || !("origine" in i || "motivo" in i || "fonti" in i)) return i;
-  const { origine, motivo, fonti, ...resto } = i;
+  if (!ogg(i) || !("origine" in i || "motivo" in i || "fonti" in i || "integrazione" in i)) return i;
+  const { origine, motivo, fonti, integrazione, ...resto } = i;
+  const integ = integrazioneValida(integrazione);
   return {
     ...resto,
     ...(origine === "agente" ? { origine } : {}),
     ...(str(motivo) ? { motivo } : {}),
     ...(Array.isArray(fonti) ? { fonti: fonti.filter(str) } : {}),
+    ...(integ ? { integrazione: integ } : {}),
   };
+}
+
+function integrazioneValida(x: unknown): IntegrazioneIdea | undefined {
+  if (!ogg(x)) return undefined;
+  const { palazzo, milestone, mvp, file, stimata, collocazione, passo } = x;
+  if (!(palazzo === null || str(palazzo)) || !(milestone === null || str(milestone))) return undefined;
+  if (typeof mvp !== "boolean" || !strArr(file) || !str(stimata)) return undefined;
+  return {
+    palazzo, milestone, mvp, file: [...file], stimata,
+    ...(str(collocazione) && COLLOCAZIONI.has(collocazione) ? { collocazione: collocazione as IntegrazioneIdea["collocazione"] } : {}),
+    ...(str(passo) ? { passo } : {}),
+  };
+}
+
+function monumentoValido(x: unknown): MonumentoProgetto | undefined {
+  if (!ogg(x) || !str(x.voce) || !str(x.etichetta) || !MODELLI_NOTI.has(x.modello as MonumentoProgetto["modello"])) return undefined;
+  return { voce: x.voce, modello: x.modello as MonumentoProgetto["modello"], etichetta: x.etichetta };
 }
 
 // Toglie da un edificio le relazioni verso id non ammessi; senza relazioni il campo sparisce
@@ -146,6 +253,7 @@ export function normalizzaProgetto(p: Partial<Progetto> & { nome: string }, i = 
   const id = p.id ?? nuovoId("p");
   const rel = relazioniValide(p.relazioni, id);
   const a = p.analisi === undefined ? undefined : normAnalisi(p.analisi);
+  const mon = p.monumento === undefined ? undefined : monumentoValido(p.monumento);
   return {
     id,
     nome: p.nome,
@@ -166,7 +274,16 @@ export function normalizzaProgetto(p: Partial<Progetto> & { nome: string }, i = 
     idee: (p.idee ?? []).map(normIdea),
     ...(rel.length ? { relazioni: rel } : {}),
     ...(a ? { analisi: a } : {}),
+    ...(mon ? { monumento: mon } : {}),
+    ...(p.nascosto === true ? { nascosto: true as const } : {}),
+    ...(typeof p.livelloUtente === "number" && Number.isFinite(p.livelloUtente) ? { livelloUtente: livello05(p.livelloUtente) } : {}),
   };
+}
+
+// Tipo di una città senza `tipo` salvato (R11): deterministico, senza perdite
+export function deduciTipo(c: Pick<Citta, "nome" | "ambito" | "progetti" | "origine">): TipoCitta {
+  if (c.origine) return c.origine.tipo === "file" || c.origine.contenuto === "documenti" ? "documenti" : "progetto";
+  return monumentoPer([c.nome, c.ambito, ...c.progetti.map((p) => p.nome)]).modello !== "obelisco" ? "attivita" : "documenti";
 }
 
 export function normalizzaCitta(c: Partial<Citta> & { progetti: Progetto[] }): Citta {
@@ -181,16 +298,25 @@ export function normalizzaCitta(c: Partial<Citta> & { progetti: Progetto[] }): C
   });
   // relazioni solo verso edifici della città già presenti in `collegamenti`
   const pIds = new Set(progetti.map((p) => p.id));
+  const nome = c.nome ?? "La mia città";
+  const tipo = tipoValido(c.tipo) ?? deduciTipo({ nome, ambito, progetti, origine: o });
+  const ctx = c.contesto === undefined ? undefined : normContesto(c.contesto);
+  const idee = Array.isArray(c.idee) ? c.idee.map(normIdea) : undefined;
+  const conMonumento = (p: Progetto): Progetto => (tipo === "attivita" && !p.monumento ? { ...p, monumento: monumentoDi(p, { nome, ambito }) } : p);
   return {
     id: c.id ?? nuovoId("c"),
-    nome: c.nome ?? "La mia città",
+    nome,
     ambito,
     stili: c.stili?.length ? c.stili : [AMBITI[ambito].stile],
     aggiornato: c.aggiornato ?? oggi(),
     quartieri,
     analisi: c.analisi ?? "manuale",
-    progetti: progetti.map((p) => filtraRelazioni(p, (v) => pIds.has(v) && p.collegamenti.includes(v))),
+    progetti: progetti.map((p) => conMonumento(filtraRelazioni(p, (v) => pIds.has(v) && p.collegamenti.includes(v)))),
     ...(o ? { origine: o } : {}),
+    tipo,
+    ...(ctx ? { contesto: ctx } : {}),
+    ...(idee ? { idee } : {}),
+    ...(c.modello === 2 ? { modello: 2 as const } : {}),
   };
 }
 
@@ -199,10 +325,6 @@ export function normalizzaMondo(dati: unknown): Mondo {
   if (d && Array.isArray(d.citta)) return { versione: 2, citta: d.citta.map((c) => normalizzaCitta(c)) };
   if (d && Array.isArray(d.progetti)) return { versione: 2, citta: [normalizzaCitta(d as Citta)] };
   return { versione: 2, citta: [] };
-}
-
-export function creaCitta(nome: string, ambito: Ambito, stile: Stile): Citta {
-  return normalizzaCitta({ nome, ambito, stili: [stile], progetti: [], analisi: "manuale" });
 }
 
 // ---------- dalla proposta di import alle città ----------
@@ -251,6 +373,9 @@ export function applicaProposta(m: Mondo, prop: Proposta, gruppi: Gruppo[]): Mon
           // con una cartella collegata la città è "ai": CittaView conserva le lacune dell'analisi
           analisi: prop.origine ? "ai" : prop.analisi,
           ...(prop.origine ? { origine: prop.origine } : {}),
+          ...(prop.tipo ? { tipo: prop.tipo } : {}),
+          ...(prop.contesto ? { contesto: prop.contesto } : {}),
+          modello: 2,
         }),
       );
     } else {
@@ -263,12 +388,17 @@ export function applicaProposta(m: Mondo, prop: Proposta, gruppi: Gruppo[]): Mon
       const esistenti = new Set(c.quartieri.map((q) => q.id));
       // la cartella si lega alla città solo se non ne ha già un'altra
       const origine = prop.origine && (!c.origine || c.origine.percorso === prop.origine.percorso) ? prop.origine : c.origine;
+      // città esistente senza origine: tipo, contesto e modello arrivano insieme all'origine
+      const legata = !!prop.origine && !c.origine;
       citta[i] = normalizzaCitta({
         ...c,
         aggiornato: oggi(),
         quartieri: [...c.quartieri, ...quartieri.filter((q) => !esistenti.has(q.id))],
         progetti: [...c.progetti, ...progetti],
         origine,
+        ...(legata && prop.tipo ? { tipo: prop.tipo } : {}),
+        ...(legata && prop.contesto ? { contesto: prop.contesto } : {}),
+        ...(legata ? { modello: 2 as const } : {}),
       });
     }
   }
@@ -332,6 +462,39 @@ export const eliminaProgetto = (m: Mondo, cittaId: string, pid: string): Mondo =
       .map((p) => filtraRelazioni({ ...p, collegamenti: p.collegamenti.filter((x) => x !== pid) }, (v) => v !== pid)),
   }));
 
+// "Nascondi" al posto di eliminare: non tocca collegamenti né relazioni
+export const nascondiProgetto = (m: Mondo, cittaId: string, pid: string, nascosto: boolean): Mondo =>
+  aggiornaCitta(m, cittaId, (c) => ({
+    ...c,
+    progetti: c.progetti.map((p) => {
+      if (p.id !== pid) return p;
+      if (nascosto) return { ...p, nascosto: true as const };
+      const { nascosto: _n, ...resto } = p;
+      void _n;
+      return resto;
+    }),
+  }));
+
+// Aggiornamenti strutturali immediati (origine, contesto, tipo, modello); i campi non passati restano
+export function aggiornaOrigine(c: Citta, x: { origine?: OrigineCartella; contesto?: ContestoCitta; tipo?: TipoCitta; modello?: 2 }): Citta {
+  return normalizzaCitta({
+    ...c,
+    ...(x.origine ? { origine: x.origine } : {}),
+    ...(x.contesto ? { contesto: x.contesto } : {}),
+    ...(x.tipo ? { tipo: x.tipo } : {}),
+    ...(x.modello === 2 ? { modello: 2 as const } : {}),
+    aggiornato: oggi(),
+  });
+}
+
+// Aggiunge un'idea a un palazzo; palazzo null (o non più presente) → Citta.idee
+export function aggiungiIdeaCitta(c: Citta, idea: Idea, palazzo: string | null): Citta {
+  if (palazzo !== null && c.progetti.some((p) => p.id === palazzo)) {
+    return { ...c, aggiornato: oggi(), progetti: c.progetti.map((p) => (p.id === palazzo ? { ...p, idee: [...p.idee, idea] } : p)) };
+  }
+  return { ...c, aggiornato: oggi(), idee: [...(c.idee ?? []), idea] };
+}
+
 export function nuovoEdificio(c: Citta, dati: { nome: string; tipo: TipoEdificio; stile: Stile; quartiere: string; breve: string; idee: string[] }): Progetto {
   const p = normalizzaProgetto(
     {
@@ -347,22 +510,6 @@ export function nuovoEdificio(c: Citta, dati: { nome: string; tipo: TipoEdificio
     c.ambito,
   );
   return ricalcola(p);
-}
-
-// Senza AI: ogni idea non usata diventa un piano "da fare"
-export function ideeInPianiLocale(p: Progetto): Progetto {
-  const nuove = p.idee.filter((i) => !i.usata);
-  if (!nuove.length) return p;
-  const tappe: Tappa[] = [...p.tappe, ...nuove.map((i) => ({ t: i.testo, s: (p.tipo === "attivita" ? "fatto" : "dafare") as Tappa["s"] }))];
-  const q = ricalcola({
-    ...p,
-    tappe,
-    idee: p.idee.map((i) => ({ ...i, usata: true })),
-    registro: [...p.registro, `${dataIt()} · ${nuove.length} idee trasformate in piani`],
-  });
-  if (q.tipo === "progetto" && q.livello === 0 && q.tappe.length) q.livello = 1;
-  if (!q.prossimo || q.prossimo === "Definire il primo passo") q.prossimo = q.tappe.find((t) => t.s !== "fatto")?.t ?? q.prossimo;
-  return q;
 }
 
 // ---------- fase idee ----------

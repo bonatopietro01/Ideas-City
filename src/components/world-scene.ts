@@ -3,11 +3,13 @@
 // tra le città boschi, laghi, fiumi con ponti e una corona di montagne innevate.
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { AMBITI, STILI } from "@/lib/stili";
+import { AMBITI, STILI, TETTO_MONDO, tettoDi } from "@/lib/stili";
 import { punteggio } from "@/lib/score";
 import type { Citta, Mondo, Stile } from "@/lib/types";
 import type { Vista } from "./city-scene";
-import { GAP_MONDO, LayoutCitta, SlotCitta, altezzaSemplice, layoutCitta, layoutMondo, zoneCitta } from "./city-layout";
+import { GAP_MONDO, LayoutCitta, SlotCitta, eMonumento, layoutCitta, layoutMondo, zoneCitta } from "./city-layout";
+import { altezzaSemplice } from "./altezza";
+import { pianoCitta } from "@/lib/piano";
 import { BUDGET, Paesaggio, Zona, creaKit, generaPaesaggio, hashSeme, mobile } from "./landscape";
 
 export interface ScenaMondo {
@@ -18,7 +20,7 @@ export interface ScenaMondo {
   distruggi(): void;
 }
 
-/** Il paesaggio tra le città si estende oltre l'ultima città: la corona di monti sfuma nella nebbia. */
+/** Il paesaggio tra le città si estende oltre l'ultima città (corona di monti; niente nebbia). */
 const CORONA = 1.8;
 /** Su mobile il target del volo avanza verso la camera di questa frazione della distanza. */
 const SPOSTA_MOBILE = 0.3;
@@ -66,11 +68,9 @@ export function creaMondo(
   const info: InfoCitta[] = mondo.citta.map((c, i) => ({ c, s: slot[i], L: layoutCitta(c), stili: c.stili.length ? c.stili : (["citta"] as Stile[]), hMax: 0 }));
   const perId: Record<string, InfoCitta> = Object.fromEntries(info.map((x) => [x.c.id, x]));
 
-  // --- camera, luci, nebbia
+  // --- camera e luci (niente nebbia)
   const dV = R * 1.15 + 20;
   const VISTA = { pos: new THREE.Vector3(dV * 0.62, dV * 0.9, dV), target: new THREE.Vector3(0, 0, 0) };
-  const d0 = VISTA.pos.length();
-  scene.fog = new THREE.Fog(cielo, d0 + R * 0.6, d0 + R * 2.4);
   const camera = new THREE.PerspectiveCamera(45, host.clientWidth / host.clientHeight, 1, R * 8);
   const controls = new OrbitControls(camera, renderer.domElement);
   if (opz.vista) {
@@ -183,36 +183,41 @@ export function creaMondo(
   for (const x of info) {
     const { c, s, L, stili } = x;
     const base = STILI[stili[0]];
-    const amb = AMBITI[c.ambito];
-    piano(new THREE.CircleGeometry(L.estensione + 2, 64), mat(base.terreno), s.x, 0.008, s.z);
-    piano(new THREE.RingGeometry(L.estensione + 0.6, L.estensione + 1.6, 96), mat(amb.colore), s.x, 0.03, s.z);
+    // suolo: piano rettangolare (quadrato) grande quanto l'estensione del layout
+    const lato = (L.estensione + 2) * 2;
+    piano(new THREE.PlaneGeometry(lato, lato), mat(base.terreno), s.x, 0.008, s.z);
     for (const qq of L.quartieri) {
       const conta: Record<string, number> = {};
       qq.ps.forEach((p) => { const st = p.stile ?? stili[0]; conta[st] = (conta[st] ?? 0) + 1; });
       const sq = STILI[Object.entries(conta).sort((a, b) => b[1] - a[1])[0][0] as Stile];
-      piano(new THREE.CircleGeometry(qq.rPiazza, 48), mat(sq.piazza), s.x + qq.cx, 0.03, s.z + qq.cz);
-      piano(new THREE.RingGeometry(qq.rPiazza, qq.rAnello, 64), mat("#6f747a"), s.x + qq.cx, 0.02, s.z + qq.cz);
+      piano(new THREE.PlaneGeometry(qq.w, qq.d), mat(sq.piazza), s.x + qq.cx, 0.03, s.z + qq.cz);
     }
     for (const z of zoneCitta(L, c)) {
       if (z.tipo !== "segmento") continue;
       const len = Math.hypot(z.bx - z.ax, z.bz - z.az);
-      const m = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.04, len), mat("#8a8f95"));
+      // segmenti delle strade tra isolati (larghi) e dei collegamenti (strisce da 0.9)
+      const largo = L.strade.some((st) => st.ax === z.ax && st.az === z.az && st.bx === z.bx && st.bz === z.bz);
+      const m = new THREE.Mesh(new THREE.BoxGeometry(largo ? z.larghezza : 0.9, 0.04, len), mat("#8a8f95"));
       m.rotation.y = Math.atan2(z.bx - z.ax, z.bz - z.az);
       m.position.set(s.x + (z.ax + z.bx) / 2, 0.04, s.z + (z.az + z.bz) / 2);
       m.receiveShadow = true;
       scene.add(m);
     }
+    const pc = pianoCitta(c); // una volta per città (C8.4)
     for (const p of c.progetti) {
       const pos = L.pos[p.id];
-      if (!pos) continue;
+      if (!pos || p.nascosto === true) continue; // i nascosti non sono nel layout
       const stile: Stile = p.stile ?? stili[0];
       const def = STILI[stile];
       const defT = p.accento ? STILI[p.accento] : def;
-      const attivita = p.tipo === "attivita";
+      const attivita = eMonumento(p, c.tipo);
       const w = attivita ? pos.wBase * 1.15 : pos.wBase;
       const px = s.x + pos.x, pz = s.z + pos.z, rot = pos.rotY;
-      const h = altezzaSemplice(p);
-      lotti.push({ x: px, y: 0, z: pz, rot, sx: w + 3, sy: 0.18, sz: w + 3, colore: p.livello === 0 ? scuro(def.terreno, 1.05) : def.piazza, citta: c.id });
+      // monumento: parallelepipedo semplificato di altezza fissa (altezzaSemplice delle attività)
+      const pp = pc.palazzi[p.id];
+      const lv = pp?.livello.effettivo ?? p.livello;
+      const h = attivita ? 2.5 : altezzaSemplice(p, pp);
+      lotti.push({ x: px, y: 0, z: pz, rot, sx: w + 3, sy: 0.18, sz: w + 3, colore: lv === 0 ? scuro(def.terreno, 1.05) : def.piazza, citta: c.id });
       if (h === 0) {
         cartelli.push({ x: px, y: 1.75, z: pz, rot, sx: 1.8, sy: 1.3, sz: 0.1, colore: "#fffaf0", citta: c.id });
         x.hMax = Math.max(x.hMax, 3.4);
@@ -221,8 +226,8 @@ export function creaMondo(
       corpi.push({ x: px, y: 0.18, z: pz, rot, sx: w, sy: h - 0.18, sz: w, colore: def.muro ?? p.colore, citta: c.id });
       fasce.push({ x: px, y: 0.18, z: pz, rot, sx: w + 0.08, sy: 0.4, sz: w + 0.08, colore: def.muro ? p.colore : def.bordo, citta: c.id });
       let top = h;
-      if (attivita || p.livello >= 4) {
-        const t = defT.tetto;
+      if (!attivita && lv >= 4) {
+        const t = TETTO_MONDO[tettoDi(defT, lv)];
         const dims: Record<string, [number, number, number]> = {
           spiovente: [w + 0.8, 2.2, w + 0.8], vetro: [w, 1.6, w], cupola: [w, w, w], terrazza: [w + 0.5, 0.25, w + 0.5], piatto: [w + 0.4, 0.35, w + 0.4],
         };
@@ -230,7 +235,7 @@ export function creaMondo(
         tetti[t].push({ x: px, y: h, z: pz, rot, sx, sy, sz, colore: defT.coloreTetto, citta: c.id });
         top += t === "cupola" ? w * 0.48 : sy;
       }
-      if (!attivita && p.livello >= 5) {
+      if (!attivita && lv >= 5) {
         antenne.push({ x: px, y: top, z: pz, rot, sx: 0.14, sy: 3.2, sz: 0.14, colore: "#c9ced3", citta: c.id });
         top += 3.2;
       }
@@ -284,7 +289,7 @@ export function creaMondo(
   for (const x of info) {
     const { c, s, L } = x;
     const amb = AMBITI[c.ambito];
-    const lab = kit.etichetta(c.nome, `${amb.nome} · ${c.progetti.length} edifici · ${punteggio(c).totale} punti`, amb.colore);
+    const lab = kit.etichetta(c.nome, `${amb.nome} · ${c.progetti.filter((p) => p.nascosto !== true).length} edifici · ${punteggio(c).totale} punti`, amb.colore);
     // dimensione costante sullo schermo: leggibile dalla vista d'insieme e da vicino
     (lab.material as THREE.SpriteMaterial).sizeAttenuation = false;
     lab.scale.set(0.17, 0.05, 1);

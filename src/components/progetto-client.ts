@@ -1,24 +1,21 @@
-// Chiamate del browser alle route "collega una cartella di progetto" e consenso per cartella.
-// Usato da CollegaProgetto (collega, rianalizza, proponi idee). Nessun import server.
-import type { CodiceErrore, RiassuntoGrafo, StatoEdificioIdee } from "@/lib/progetto";
-import { hash36 } from "@/lib/rianalisi";
-import type { Citta, IdeaProposta, Proposta } from "@/lib/types";
+// Chiamate del browser alle route "Nuova città", "Aggiorna dalla cartella", contesto e vista del grafo.
+// Nessun import server. L'AI è disattivata: nessuna chiamata a Claude.
+import type { CodiceErrore } from "@/lib/progetto";
+import type { ContestoCitta, Proposta, TipoCitta } from "@/lib/types";
 
 // ---------- stato dell'app (/api/stato) ----------
 export interface StatoApp {
-  ai: boolean;
   cartelleLocali: boolean;
   graphify: { disponibile: boolean; versione?: string; verificata?: boolean; motivo?: string };
 }
 
-export const STATO_SPENTO: StatoApp = { ai: false, cartelleLocali: false, graphify: { disponibile: false } };
+export const STATO_SPENTO: StatoApp = { cartelleLocali: false, graphify: { disponibile: false } };
 
 export async function leggiStato(): Promise<StatoApp> {
   try {
     const j = await (await fetch("/api/stato")).json();
     const g = j?.graphify ?? {};
     return {
-      ai: !!j?.ai,
       cartelleLocali: !!j?.cartelleLocali,
       graphify: {
         disponibile: !!g.disponibile,
@@ -32,13 +29,14 @@ export async function leggiStato(): Promise<StatoApp> {
   }
 }
 
-/** Perché non si può collegare una cartella; null se tutto è pronto. */
-export function motivoBlocco(s: StatoApp): string | null {
+export const NOMI_TIPO: Record<TipoCitta, string> = { progetto: "Progetto di codice", documenti: "Documenti o wiki", attivita: "Attività" };
+
+/** Perché non si può leggere una cartella; null se tutto è pronto. Graphify serve solo per i progetti di codice. */
+export function motivoBlocco(s: StatoApp, tipo?: TipoCitta): string | null {
   if (!s.cartelleLocali) {
-    return `Collegare una cartella funziona solo con l'app avviata in locale (npm run dev).${s.graphify.motivo ? ` ${s.graphify.motivo}` : ""}`;
+    return `Funziona solo con l'app avviata sul tuo computer (npm run dev).${s.graphify.motivo ? ` ${s.graphify.motivo}` : ""}`;
   }
-  if (!s.ai) return "Serve Claude: aggiungi ANTHROPIC_API_KEY in .env.local e riavvia l'app.";
-  if (!s.graphify.disponibile) return "Graphify non è installato o non è nel PATH.";
+  if (tipo === "progetto" && !s.graphify.disponibile) return "Per un progetto di codice serve Graphify, che non è installato o non è nel PATH.";
   return null;
 }
 
@@ -46,20 +44,26 @@ export function motivoBlocco(s: StatoApp): string | null {
 export interface EsitoVerifica {
   percorso: string; // percorso reale (realpath)
   nome: string;
+  origine: "cartella" | "file";
   fileCodice: number;
+  fileDocumento: number;
+  tipoProposto: TipoCitta;
   gitignore: boolean;
   graphifyOut: boolean;
+  contesto: { file: string; presente: boolean };
   avvisi: string[];
 }
 
-export interface InvioClaude { file: number; relazioni: number; caratteri: number; readme: boolean; pacchetto: boolean; estratti: number }
-
-export interface EsitoGrafo {
-  impronta: string;
-  riassunto: RiassuntoGrafo;
-  invio: InvioClaude;
-  durataMs: number;
+export interface EsitoAggiorna { proposta: Proposta; invariato: boolean; avvisi: string[]; durataMs: number }
+export interface EsitoContesto { contesto: ContestoCitta; prompt: string; firma: string }
+export interface SintesiGrafoVista {
+  file: Record<string, { nodi: number; grado: number; simboli: string[] }>;
+  archi: [string, string, number][];
+  nodi: number;
+  link: number;
 }
+export interface PalazzoGrafo { id: string; nome: string; colore: string; fonti: string[] }
+export interface EsitoVista { url: string; aggiornato: string; byte: number; sintesi?: SintesiGrafoVista; layout?: { calcolato: boolean; ms: number } }
 
 export class ErroreRichiesta extends Error {
   readonly status: number;
@@ -72,6 +76,15 @@ export class ErroreRichiesta extends Error {
     this.codice = codice;
     this.cartelle = cartelle;
   }
+}
+
+/** Messaggio da mostrare per un errore (C2.3): per Graphify si dice cosa fare, senza percorsi assoluti. */
+export function messaggioErrore(e: unknown, base = "Operazione non riuscita."): string {
+  if (e instanceof ErroreRichiesta) {
+    if (e.codice === "graphify-assente") return "Installa Graphify e riavvia l'app.";
+    if (e.codice === "graphify-errore") return "Graphify si è fermato: riprova o guarda il log del server.";
+  }
+  return (e as Error)?.message || base;
 }
 
 /** true se la richiesta è stata interrotta da "Annulla". */
@@ -103,53 +116,25 @@ async function invia<T>(url: string, corpo: unknown, signal: AbortSignal): Promi
   return j as T;
 }
 
-export const verificaCartella = (percorso: string, signal: AbortSignal) =>
-  invia<EsitoVerifica>("/api/progetto/verifica", { percorso }, signal);
+export const verificaOrigine = (percorso: string, tipo: TipoCitta | undefined, signal: AbortSignal) =>
+  invia<EsitoVerifica>("/api/progetto/verifica", tipo ? { percorso, tipo } : { percorso }, signal);
 
-export const costruisciGrafo = (percorso: string, signal: AbortSignal) =>
-  invia<EsitoGrafo>("/api/progetto/grafo", { percorso }, signal);
+/** Costruisce il grafo e rilegge la cartella: la proposta ha tipo, contesto, prompt, origine.grafo e origine.firma. */
+export const aggiornaOrigine = (percorso: string, tipo: TipoCitta, improntaGrafo: string | undefined, signal: AbortSignal) =>
+  invia<EsitoAggiorna>("/api/progetto/aggiorna", improntaGrafo ? { percorso, tipo, improntaGrafo } : { percorso, tipo }, signal);
 
-export const analizzaProgetto = (percorso: string, impronta: string, signal: AbortSignal) =>
-  invia<Proposta>("/api/progetto/analizza", { percorso, impronta }, signal);
+export const leggiContestoRemoto = (percorso: string, tipo: TipoCitta, signal: AbortSignal) =>
+  invia<EsitoContesto>("/api/progetto/contesto", { percorso, tipo }, signal);
 
-export async function proponiIdee(percorso: string, impronta: string, citta: Citta, signal: AbortSignal): Promise<IdeaProposta[]> {
-  const j = await invia<{ idee?: IdeaProposta[] }>("/api/progetto/idee", { percorso, impronta, cittaId: citta.id, edifici: statoEdifici(citta) }, signal);
-  return Array.isArray(j.idee) ? j.idee : [];
-}
+export const apriVistaGrafo = (percorso: string, tipo: TipoCitta, signal: AbortSignal, palazzi?: PalazzoGrafo[]) =>
+  invia<EsitoVista>("/api/progetto/grafo/html", { percorso, tipo, ...(palazzi ? { palazzi } : {}) }, signal);
 
-/** Stato compatto della città per la fase idee (forma di StatoEdificioIdee, al massimo 60 edifici). */
-export function statoEdifici(c: Citta): StatoEdificioIdee[] {
-  return c.progetti.slice(0, 60).map((p) => ({
-    id: p.id,
-    nome: p.nome,
-    breve: p.breve,
-    livello: p.livello,
-    fonti: p.fonti,
-    tappe: p.tappe.map((t) => ({ t: t.t, s: t.s })),
-    lacune: p.lacune.map((l) => ({ tipo: l.tipo, testo: l.testo })),
-    idee: p.idee.filter((i) => !i.usata).map((i) => i.testo),
-  }));
-}
+export const esportaObsidian = (percorso: string, tipo: TipoCitta, signal: AbortSignal) =>
+  invia<{ cartella: string }>("/api/progetto/grafo/obsidian", { percorso, tipo }, signal);
 
-// ---------- consenso alla prima analisi di una cartella (D8) ----------
-// Chiave separata dal Mondo: non finisce nei file esportati.
-const CHIAVE_CONFERME = "aideacity:cartelle-confermate";
-const chiaveCartella = (percorso: string) => hash36(percorso.toLowerCase());
-
-function leggiConferme(): string[] {
-  try {
-    const v = JSON.parse(localStorage.getItem(CHIAVE_CONFERME) ?? "[]");
-    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
-  } catch {
-    return [];
-  }
-}
-
-export const cartellaConfermata = (percorso: string): boolean => leggiConferme().includes(chiaveCartella(percorso));
-
-export function confermaCartella(percorso: string): void {
-  const k = chiaveCartella(percorso);
-  const v = leggiConferme();
-  if (v.includes(k)) return;
-  try { localStorage.setItem(CHIAVE_CONFERME, JSON.stringify([...v, k])); } catch { /* storage non disponibile: si richiederà di nuovo */ }
+/** Cartella che contiene il file di contesto: la cartella stessa, o quella del file .md collegato. */
+export function cartellaDi(o: { tipo?: "cartella" | "file"; percorso: string }): string {
+  if (o.tipo !== "file") return o.percorso;
+  const i = Math.max(o.percorso.lastIndexOf("/"), o.percorso.lastIndexOf("\\"));
+  return i > 0 ? o.percorso.slice(0, i) : o.percorso;
 }

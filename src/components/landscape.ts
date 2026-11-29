@@ -81,6 +81,14 @@ const COLORI_ALBERO: Record<DefStile["albero"], { tronco: string; chioma: string
   pino: { tronco: "#6b4a2c", chioma: "#2f6b45" },
   tondo: { tronco: "#7a5634", chioma: "#5a9a4c" },
   cono: { tronco: "#7a5634", chioma: "#4f8f4a" },
+  acacia: { tronco: "#6b4a2c", chioma: "#7f9a3a" },
+  baobab: { tronco: "#9a7b62", chioma: "#6f8f3a" },
+  "pino-neve": { tronco: "#5a3f28", chioma: "#dbe8ec" },
+  bambu: { tronco: "#7aa23e", chioma: "#5f9a3a" },
+  ciliegio: { tronco: "#5e3b2c", chioma: "#f2a7c3" },
+  betulla: { tronco: "#eeeae2", chioma: "#9cc456" },
+  cipresso: { tronco: "#5a3f28", chioma: "#2f5a3a" },
+  "pino-marittimo": { tronco: "#7a5634", chioma: "#3f6e3a" },
 };
 
 export function creaKit(): Kit {
@@ -124,10 +132,16 @@ export function creaKit(): Kit {
     return s;
   }
 
+  // alberi degli stili nuovi: stesse geometrie dei boschi istanziati, condivise nel Kit
+  const geoNuovi: Partial<Record<DefStile["albero"], { tronco: THREE.BufferGeometry; chioma: THREE.BufferGeometry }>> = {};
   function albero(tipo: DefStile["albero"], x: number, z: number, s = 1) {
     const g = new THREE.Group();
     const col = COLORI_ALBERO[tipo];
-    if (tipo === "palma") {
+    if (!["palma", "pino", "tondo", "cono"].includes(tipo)) {
+      const geo = (geoNuovi[tipo] ??= geoAlbero(tipo));
+      const t = mesh(geo.tronco, mat(col.tronco)), c = mesh(geo.chioma, mat(col.chioma));
+      t.scale.setScalar(s); c.scale.setScalar(s); g.add(t, c);
+    } else if (tipo === "palma") {
       const tronco = mesh(new THREE.CylinderGeometry(0.1 * s, 0.16 * s, 2.6 * s, 6), mat(col.tronco));
       tronco.position.y = 1.3 * s; tronco.rotation.z = 0.12; g.add(tronco);
       for (let i = 0; i < 5; i++) {
@@ -154,7 +168,10 @@ export function creaKit(): Kit {
 
   return {
     mat, mesh, box, tex, scuro, etichetta, albero,
-    dispose() { Object.values(mats).forEach((m) => m.dispose()); },
+    dispose() {
+      Object.values(mats).forEach((m) => m.dispose());
+      Object.values(geoNuovi).forEach((x) => { x?.tronco.dispose(); x?.chioma.dispose(); });
+    },
   };
 }
 
@@ -206,6 +223,12 @@ export const PROFILI: Record<Stile, Partial<Quantita>> = {
   montagna: { boschi: 10, alberiPerBosco: [18, 32], alberiSparsi: 34, catene: 3, montiPerCatena: [5, 8], laghi: 1, fiumi: 2, rocce: 26 },
   campagna: { boschi: 6, alberiPerBosco: [10, 18], laghi: 2, decori: 9, colline: 10 },
   arte: { boschi: 7, decori: 9 },
+  savana: { boschi: 4, alberiPerBosco: [3, 6], raggioBosco: [5, 9], alberiSparsi: 26, catene: 0, laghi: 1, fiumi: 0, decori: 8, colline: 8, rocce: 10 },
+  polo: { boschi: 5, alberiPerBosco: [8, 16], alberiSparsi: 14, catene: 2, montiPerCatena: [4, 7], laghi: 0, fiumi: 0, decori: 5, colline: 9, rocce: 8 },
+  cinese: { boschi: 7, alberiPerBosco: [10, 18], catene: 1, laghi: 1, decori: 6, colline: 7 },
+  russo: { boschi: 9, alberiPerBosco: [16, 28], alberiSparsi: 30, laghi: 1, fiumi: 1, decori: 7 },
+  americano: { boschi: 3, alberiPerBosco: [6, 10], alberiSparsi: 10, catene: 0, decori: 8, colline: 2, rocce: 4 },
+  italiano: { boschi: 5, alberiPerBosco: [6, 12], alberiSparsi: 30, catene: 1, decori: 7, colline: 10 },
 };
 
 /** scala desktop/mobile e tetti massimi per un singolo paesaggio. */
@@ -215,6 +238,10 @@ export const BUDGET = { desktop: 1, mobile: 0.55, maxAlberi: 2200, maxMonti: 48 
 const AREA_RIF = 9800;
 /** Candidati fissi per gli elementi che devono trovare posto (monti, laghi, sentieri). */
 const CANDIDATI = 6;
+/** Larghezza della spiaggia verso terra lungo tutta la costa (C9.2). */
+export const LARGHEZZA_SPIAGGIA = 4;
+/** Raggio dei raccordi dell'acqua agli angoli a r0. */
+const RACCORDO_MARE = 2;
 /** Deviazioni fisse di un fiume davanti a un ostacolo (nessun consumo di rnd). */
 const DEVIAZIONI = [0, 0.5, -0.5, 1.0, -1.0, 1.5, -1.5];
 const PASSO_FIUME = 2.4;
@@ -268,6 +295,37 @@ function geoAlbero(tipo: TipoAlbero): { tronco: THREE.BufferGeometry; chioma: TH
     const coni: THREE.BufferGeometry[] = [];
     for (let i = 0; i < 3; i++) coni.push(trasforma(new THREE.ConeGeometry(1 - i * 0.25, 1.3, 7), 0, 1.1 + i * 0.7, 0));
     return { tronco: trasforma(new THREE.BoxGeometry(0.22, 0.8, 0.22), 0, 0.4, 0), chioma: unisci(coni) };
+  }
+  if (tipo === "acacia") {
+    return { tronco: trasforma(new THREE.CylinderGeometry(0.08, 0.14, 2.4, 5), 0, 1.2, 0, 0, 0, 0.1), chioma: trasforma(new THREE.CylinderGeometry(1.5, 1.2, 0.35, 9), 0.12, 2.45, 0) };
+  }
+  if (tipo === "baobab") {
+    return {
+      tronco: trasforma(new THREE.CylinderGeometry(0.45, 0.75, 2.6, 8), 0, 1.3, 0),
+      chioma: unisci([0, 1, 2, 3].map((i) => trasforma(new THREE.SphereGeometry(0.55, 6, 4).scale(1, 0.55, 1), Math.cos(i * 1.6) * 0.7, 2.75 + (i % 2) * 0.2, Math.sin(i * 1.6) * 0.7))),
+    };
+  }
+  if (tipo === "pino-neve") {
+    const coni: THREE.BufferGeometry[] = [];
+    for (let i = 0; i < 3; i++) coni.push(trasforma(new THREE.ConeGeometry(0.95 - i * 0.25, 1.2, 7), 0, 1.1 + i * 0.65, 0));
+    return { tronco: trasforma(new THREE.BoxGeometry(0.2, 0.8, 0.2), 0, 0.4, 0), chioma: unisci(coni) };
+  }
+  if (tipo === "bambu") {
+    const canne = [0, 1, 2].map((i) => trasforma(new THREE.CylinderGeometry(0.06, 0.07, 3 + i * 0.4, 5), Math.cos(i * 2.1) * 0.25, 1.5 + i * 0.2, Math.sin(i * 2.1) * 0.25));
+    const foglie = [0, 1, 2].map((i) => trasforma(new THREE.ConeGeometry(0.4, 1.2, 5), Math.cos(i * 2.1) * 0.3, 3 + i * 0.4, Math.sin(i * 2.1) * 0.3));
+    return { tronco: unisci(canne), chioma: unisci(foglie) };
+  }
+  if (tipo === "ciliegio") {
+    return { tronco: trasforma(new THREE.CylinderGeometry(0.1, 0.16, 1.2, 6), 0, 0.6, 0), chioma: trasforma(new THREE.SphereGeometry(0.95, 8, 6).scale(1.15, 0.8, 1.15), 0, 1.65, 0) };
+  }
+  if (tipo === "betulla") {
+    return { tronco: trasforma(new THREE.CylinderGeometry(0.08, 0.11, 2.2, 6), 0, 1.1, 0), chioma: trasforma(new THREE.SphereGeometry(0.7, 8, 6).scale(0.8, 1.35, 0.8), 0, 2.4, 0) };
+  }
+  if (tipo === "cipresso") {
+    return { tronco: trasforma(new THREE.CylinderGeometry(0.08, 0.12, 0.6, 5), 0, 0.3, 0), chioma: trasforma(new THREE.SphereGeometry(0.5, 8, 8).scale(1, 3.6, 1), 0, 2.2, 0) };
+  }
+  if (tipo === "pino-marittimo") {
+    return { tronco: trasforma(new THREE.CylinderGeometry(0.1, 0.15, 3.4, 6), 0, 1.7, 0, 0, 0, 0.08), chioma: trasforma(new THREE.SphereGeometry(1.4, 9, 6).scale(1, 0.4, 1), 0.15, 3.55, 0) };
   }
   if (tipo === "tondo") {
     return { tronco: trasforma(new THREE.BoxGeometry(0.22, 1, 0.22), 0, 0.5, 0), chioma: trasforma(new THREE.SphereGeometry(0.85, 8, 6), 0, 1.6, 0) };
@@ -402,9 +460,34 @@ export function generaPaesaggio(kit: Kit, o: OpzioniPaesaggio): Paesaggio {
     }
     return false;
   };
+  // coste: mari contigui (distanza a r0 minore di 2W) uniti in un'unica fascia di sabbia, anche a cavallo di 0/2π
+  const WS = LARGHEZZA_SPIAGGIA;
+  const coste: Mare[] = [];
+  for (const m of mari) {
+    const u = coste[coste.length - 1];
+    if (u && (m.a0 - u.a1) * m.r0 < 2 * WS) u.a1 = m.a1;
+    else coste.push({ ...m });
+  }
+  if (coste.length > 1) {
+    const f = coste[0], u = coste[coste.length - 1];
+    if ((f.a0 + DUE_PI - u.a1) * f.r0 < 2 * WS) { u.a1 = f.a1 + DUE_PI; coste.shift(); }
+  }
+  /** true in mare o sulla spiaggia (fascia larga WS verso terra), allargata di m: non è terra per alberi, monti e laghi. */
+  const inCosta = (x: number, z: number, m = 0) => {
+    if (!coste.length) return false;
+    const r = raggioDi(x, z), a = angoloDi(x, z);
+    for (const s of coste) {
+      if (r + m < s.r0 - WS) continue;
+      const ext = (WS + m) / Math.max(r, 1), span = s.a1 - s.a0 + 2 * ext;
+      if (span >= DUE_PI) return true;
+      const d = (((a - s.a0 + ext) % DUE_PI) + DUE_PI) % DUE_PI;
+      if (d <= span) return true;
+    }
+    return false;
+  };
   const liberoTerra = (x: number, z: number, raggio: number) => {
     const r = raggioDi(x, z);
-    return r - raggio >= rI + 0.5 && r <= rE && !inMare(x, z, raggio) && libero(x, z, raggio, tutte);
+    return r - raggio >= rI + 0.5 && r <= rE && !inCosta(x, z, raggio) && libero(x, z, raggio, tutte);
   };
   const angolo = (S: Settore, u: number) => S.a0 + 0.06 + u * (S.da - 0.12);
   /** angolo sulla terraferma: nei settori di mare, sui fianchi del golfo */
@@ -416,13 +499,59 @@ export function generaPaesaggio(kit: Kit, o: OpzioniPaesaggio): Paesaggio {
 
   // --- terreno e mare (RingGeometry: theta nel piano XY, -theta dopo la rotazione su XZ)
   const acqua = kit.mat(COL.acqua, { emissive: COL.acquaEmissive });
+  // ShapeGeometry nel piano XY ruotato di -π/2 su x: il punto (r, a) del mondo è (r cos a, -r sin a) nella forma
+  const sp = (r: number, a: number): [number, number] => [Math.cos(a) * r, -Math.sin(a) * r];
+  const passiArco = (da: number, r: number) => Math.max(4, Math.ceil((Math.abs(da) * r) / 2));
+  /** Acqua di un settore: arco a r0 con angoli raccordati, lati radiali fino a rE, arco a rE. */
+  const formaMare = (m: Mare) => {
+    const sh = new THREE.Shape(), R = Math.min(RACCORDO_MARE, ((m.a1 - m.a0) * m.r0) / 3);
+    const pts: [number, number][] = [];
+    const arco = (r: number, a: number, b: number) => { const n = passiArco(b - a, r); for (let i = 0; i <= n; i++) pts.push(sp(r, a + ((b - a) * i) / n)); };
+    // angolo raccordato: φ da 0 (sul lato a r0+R) a π/2 (sull'arco a r0)
+    const angolo = (lato: number, segno: 1 | -1, verso: 1 | -1) => {
+      for (let i = 0; i <= 6; i++) {
+        const f = ((verso === 1 ? i : 6 - i) / 6) * (Math.PI / 2);
+        const r = m.r0 + R - R * Math.sin(f), dt = R - R * Math.cos(f);
+        pts.push(sp(r, lato + (segno * dt) / r));
+      }
+    };
+    arco(rE, m.a1, m.a0);
+    angolo(m.a0, 1, 1);
+    arco(m.r0, m.a0 + R / m.r0, m.a1 - R / m.r0);
+    angolo(m.a1, -1, -1);
+    sh.moveTo(...pts[0]);
+    for (const p of pts.slice(1)) sh.lineTo(...p);
+    return sh;
+  };
+  /** Sabbia di una costa: la forma del mare offsettata di WS verso terra, estremità raccordate con smoothstep. */
+  const formaSpiaggia = (m: Mare) => {
+    const rs = m.r0 - WS, pts: [number, number][] = [];
+    const lato = (r: number) => {
+      const t = clamp((r - rs) / WS, 0, 1), liscio = t * t * (3 - 2 * t);
+      return (WS / Math.max(r, m.r0)) * (0.5 + 0.5 * liscio);
+    };
+    const raggi: number[] = [];
+    for (let r = rs; r < rE; r += Math.min(2, WS / 4)) raggi.push(r);
+    raggi.push(rE);
+    for (const r of raggi) pts.push(sp(r, m.a0 - lato(r)));
+    const nE = passiArco(m.a1 - m.a0, rE);
+    for (let i = 1; i < nE; i++) pts.push(sp(rE, m.a0 + ((m.a1 - m.a0) * i) / nE));
+    for (const r of raggi.slice().reverse()) pts.push(sp(r, m.a1 + lato(r)));
+    const a = m.a1 + lato(rs), b = m.a0 - lato(rs), nI = passiArco(a - b, rs);
+    for (let i = 1; i < nI; i++) pts.push(sp(rs, a + ((b - a) * i) / nI));
+    const sh = new THREE.Shape();
+    sh.moveTo(...pts[0]);
+    for (const p of pts.slice(1)) sh.lineTo(...p);
+    return sh;
+  };
   for (const S of settori) {
     if (o.terreno !== false) piatto(new THREE.RingGeometry(rI, rE, 64, 1, -(S.a0 + S.da), S.da), kit.mat(S.def.terreno), cx, 0.01, cz);
-    if (S.mare) {
-      const span = S.mare.a1 - S.mare.a0;
-      piatto(new THREE.RingGeometry(rI + 3, S.mare.r0 + 1.2, 64, 1, -(S.mare.a1 + 0.05), span + 0.1), kit.mat(COL.sabbia), cx, 0.02, cz);
-      piatto(new THREE.RingGeometry(S.mare.r0, rE, 64, 1, -S.mare.a1, span), acqua, cx, 0.04, cz);
-    }
+    if (S.mare) piatto(new THREE.ShapeGeometry(formaMare(S.mare)), acqua, cx, 0.04, cz);
+  }
+  // sabbia a y 0.02, sotto l'acqua (0.04) per tutta la sua larghezza: nessuna fessura lungo la costa
+  for (const m of coste) {
+    if (m.a1 - m.a0 + (2 * WS) / m.r0 >= DUE_PI) piatto(new THREE.RingGeometry(m.r0 - WS, rE, 96, 1), kit.mat(COL.sabbia), cx, 0.02, cz);
+    else piatto(new THREE.ShapeGeometry(formaSpiaggia(m)), kit.mat(COL.sabbia), cx, 0.02, cz);
   }
 
   // --- catene di montagne innevate
@@ -447,7 +576,7 @@ export function generaPaesaggio(kit: Kit, o: OpzioniPaesaggio): Paesaggio {
           const rb = rb0 * (0.75 + j2 * 0.45) * (0.55 + (0.45 * h) / hMax);
           const [x, z] = pt(a + (off * rb0 * 1.25) / r, r + (j0 - 0.5) * rb0 * 0.9);
           const rr = raggioDi(x, z);
-          if (rr - rb * 0.9 < rI + 2 || rr + rb * 0.6 > rE || inMare(x, z, rb * 0.8) || !libero(x, z, rb * 0.8, tutte)) continue;
+          if (rr - rb * 0.9 < rI + 2 || rr + rb * 0.6 > rE || inCosta(x, z, rb * 0.8) || !libero(x, z, rb * 0.8, tutte)) continue;
           presi.push({ x, z, rb, h, rot: j3 * DUE_PI, v: Math.floor(j3 * VARIANTI_MONTE) % VARIANTI_MONTE, s: si, zona: { tipo: "cerchio", x, z, r: rb * 0.85 } });
         }
         if (presi.length < Math.ceil(n / 2)) continue;
@@ -483,7 +612,7 @@ export function generaPaesaggio(kit: Kit, o: OpzioniPaesaggio): Paesaggio {
       for (const { u, v } of cand) {
         const rad = rI + band * (0.22 + v * 0.5);
         const [x, z] = pt(angoloTerra(S, u), rad);
-        if (rad - r * 1.45 < rI + 2.5 || rad + r * 1.45 > rE || inMare(x, z, r * 1.5) || !libero(x, z, r * 1.5, tutte)) continue;
+        if (rad - r * 1.45 < rI + 2.5 || rad + r * 1.45 > rE || inCosta(x, z, r * 1.5) || !libero(x, z, r * 1.5, tutte)) continue;
         const lago = { x, z, r, lobi, fase, zona: occupa({ tipo: "cerchio", x, z, r: r * 1.45 }) };
         laghi.push(lago);
         piatto(new THREE.ShapeGeometry(formaLago(lago, 1.14)), kit.mat(S.stile === "mare" ? COL.sabbia : COL.riva), x, 0.03, z);
@@ -690,13 +819,161 @@ export function generaPaesaggio(kit: Kit, o: OpzioniPaesaggio): Paesaggio {
   });
 
   // --- decorazioni per stile (prima degli alberi, così i boschi le evitano)
-  const alberi: Record<TipoAlbero, Ist[]> = { cono: [], palma: [], pino: [], tondo: [] };
+  const alberi = {} as Record<TipoAlbero, Ist[]>;
+  (Object.keys(COLORI_ALBERO) as TipoAlbero[]).forEach((t) => { alberi[t] = []; });
   let nAlberi = 0;
   const pianta = (tipo: TipoAlbero, x: number, z: number, s: number, rot: number, tinta: number, controlla = true) => {
     if (nAlberi >= capAlberi || (controlla && !liberoTerra(x, z, 0.75 * s))) return;
     alberi[tipo].push({ x, y: 0, z, rot, sx: s, sy: s, sz: s, c: new THREE.Color().setScalar(tinta) });
     nAlberi++;
   };
+  // --- stili nuovi (R11): dettagli di paesaggio riconoscibili, istanziati dove si ripetono
+  const extraIst: { geo: THREE.BufferGeometry; m: THREE.Material; lista: Ist[] }[] = [];
+  const geoU = { cubo: g(new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0)), cil: g(new THREE.CylinderGeometry(0.5, 0.5, 1, 8).translate(0, 0.5, 0)), cono: g(new THREE.ConeGeometry(0.5, 1, 6).translate(0, 0.5, 0)) };
+  const lista = (geo: THREE.BufferGeometry, m: THREE.Material) => {
+    let e = extraIst.find((x) => x.geo === geo && x.m === m);
+    if (!e) { e = { geo, m, lista: [] }; extraIst.push(e); }
+    return e.lista;
+  };
+  const metti = (geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number, sx: number, sy: number, sz: number, rot = 0) =>
+    lista(geo, m).push({ x, y, z, rot, sx, sy, sz });
+  const acquaPozza = () => kit.mat(COL.acqua, { emissive: new THREE.Color(COL.acquaEmissive) });
+  const aurore: THREE.ShaderMaterial[] = [];
+  function decoriAmplificati(S: Settore, nD: number) {
+    const amp = S.def.amplificato!;
+    // seconda tinta del terreno (savana: chiazze di terra rossa)
+    if (amp.terreno2 && o.terreno !== false) for (let c = 0; c < nD * 2; c++) {
+      const u = rnd(), v = rnd(), r = 3 + rnd() * 5;
+      if (!tieni(c)) continue;
+      const [x, z] = pt(angolo(S, u), rI + 4 + band * 0.8 * v);
+      piatto(new THREE.CircleGeometry(r, 12), kit.mat(amp.terreno2), x, 0.015, z);
+    }
+    // neve leggera a chiazze
+    if (amp.neve && S.stile !== "polo") for (let c = 0; c < nD * 2; c++) {
+      const u = rnd(), v = rnd(), r = 2 + rnd() * 4;
+      if (!tieni(c)) continue;
+      const [x, z] = pt(angolo(S, u), rI + 3 + band * 0.85 * v);
+      piatto(new THREE.CircleGeometry(r, 10), kit.mat(COL.neve), x, 0.018, z);
+    }
+    if (amp.cielo === "aurora") aurora(S);
+    for (let c = 0; c < nD; c++) {
+      const u = rnd(), v = rnd(), w = rnd();
+      if (!tieni(c)) continue;
+      const [x, z] = pt(angolo(S, u), rI + 5 + band * 0.55 * v);
+      const rot = w * DUE_PI;
+      switch (S.stile) {
+        case "savana": {
+          // boma: recinto di rami con due capanne; intorno erba alta
+          if (!liberoTerra(x, z, 3.2)) break;
+          for (let i = 0; i < 18; i++) { const a = (i / 18) * DUE_PI; metti(geoU.cil, kit.mat("#7a5634"), x + Math.cos(a) * 2.8, 0, z + Math.sin(a) * 2.8, 0.12, 0.9 + (i % 3) * 0.15, 0.12); }
+          for (const [dx, dz] of [[-0.9, 0.3], [0.9, -0.4]]) {
+            metti(geoU.cil, kit.mat(STILI.savana.muro ?? "#b9743f"), x + dx, 0, z + dz, 1.3, 0.9, 1.3);
+            metti(geoU.cono, kit.mat(STILI.savana.coloreTetto), x + dx, 0.9, z + dz, 1.8, 1, 1.8);
+          }
+          for (let i = 0; i < 10; i++) { const a = rnd() * DUE_PI, d = 3.5 + rnd() * 3; metti(geoU.cono, kit.mat("#d6b85a"), x + Math.cos(a) * d, 0, z + Math.sin(a) * d, 0.35, 0.9 + rnd() * 0.6, 0.35, a); }
+          occupa({ tipo: "cerchio", x, z, r: 3.2 });
+          break;
+        }
+        case "polo": {
+          // pozza d'acqua libera con iceberg e lastre di ghiaccio
+          const r = 3.5 + w * 2.5;
+          if (!liberoTerra(x, z, r)) break;
+          piatto(new THREE.CircleGeometry(r, 18), acquaPozza(), x, 0.03, z);
+          const ib = solido(new THREE.OctahedronGeometry(1, 0), kit.mat("#eaf7fd", { flatShading: true }));
+          ib.scale.set(1.3, 1.8 + w, 1.1); ib.rotation.y = rot; ib.position.set(x + r * 0.2, 0.6, z); gruppo.add(ib);
+          for (let i = 0; i < 4; i++) { const a = rot + i * 1.6, d = r * (0.45 + 0.1 * i); metti(geoU.cil, kit.mat("#f4fbff"), x + Math.cos(a) * d, 0.02, z + Math.sin(a) * d, 1 + (i % 2) * 0.5, 0.12, 0.8 + (i % 2) * 0.3, a); }
+          occupa({ tipo: "cerchio", x, z, r });
+          break;
+        }
+        case "cinese": {
+          if (c % 2 === 0) {
+            // stagno con ponte a schiena d'asino
+            const r = 3 + w;
+            if (!liberoTerra(x, z, r)) break;
+            piatto(new THREE.CircleGeometry(r, 18), acquaPozza(), x, 0.03, z);
+            const pts = Array.from({ length: 9 }, (_, i) => new THREE.Vector3(x + Math.cos(rot) * (-r + (2 * r * i) / 8), 0.15 + 1.2 * Math.sin((Math.PI * i) / 8), z + Math.sin(rot) * (-r + (2 * r * i) / 8)));
+            const ponte = solido(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 12, 0.35, 4, false), kit.mat(STILI.cinese.bordo));
+            ponte.scale.y = 0.6; gruppo.add(ponte);
+            occupa({ tipo: "cerchio", x, z, r });
+          } else {
+            // paifang: arco d'ingresso
+            if (!liberoTerra(x, z, 2.5)) break;
+            const ang = angoloDi(x, z) + Math.PI / 2, ox = Math.cos(ang) * 1.8, oz = Math.sin(ang) * 1.8;
+            for (const sg of [1, -1]) metti(geoU.cil, kit.mat(STILI.cinese.bordo), x + ox * sg, 0, z + oz * sg, 0.35, 3.2, 0.35);
+            metti(geoU.cubo, kit.mat(STILI.cinese.bordo), x, 2.8, z, 4.4, 0.3, 0.4, -ang);
+            metti(geoU.cubo, kit.mat(STILI.cinese.coloreTetto), x, 3.2, z, 5.2, 0.35, 0.9, -ang);
+            occupa({ tipo: "cerchio", x, z, r: 2.5 });
+          }
+          break;
+        }
+        case "russo": {
+          // isba sparsa con tetto innevato
+          if (!liberoTerra(x, z, 2)) break;
+          metti(geoU.cubo, kit.mat("#8a5a36"), x, 0, z, 2.2, 1.6, 2.6, rot);
+          const t = solido(new THREE.CylinderGeometry(0.01, 2.1, 1.3, 4, 1), kit.mat(COL.neve)); t.rotation.y = rot + Math.PI / 4; t.position.set(x, 2.25, z); gruppo.add(t);
+          occupa({ tipo: "cerchio", x, z, r: 2 });
+          break;
+        }
+        case "americano": {
+          // griglia di parchi quadrati con viali e alberi
+          const L = 6;
+          if (!liberoTerra(x, z, L * 0.75)) break;
+          for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+            const px = x + dx * (L / 4 + 0.3), pz = z + dz * (L / 4 + 0.3);
+            metti(geoU.cubo, kit.mat("#7fb069"), px, 0, pz, L / 2 - 0.4, 0.06, L / 2 - 0.4);
+            pianta("tondo", px, pz, 0.7, rot, 1, false);
+          }
+          metti(geoU.cubo, kit.mat("#8a8f95"), x, 0, z, L + 0.6, 0.04, 0.6);
+          metti(geoU.cubo, kit.mat("#8a8f95"), x, 0, z, 0.6, 0.04, L + 0.6);
+          // cartellone luminoso
+          metti(geoU.cil, kit.mat("#5d6b77"), x + L * 0.6, 0, z, 0.15, 3, 0.15);
+          metti(geoU.cubo, kit.mat(COL.sculture[c % COL.sculture.length], { emissive: new THREE.Color(COL.sculture[c % COL.sculture.length]), emissiveIntensity: 0.5 }), x + L * 0.6, 3, z, 2.4, 1.2, 0.12, rot);
+          occupa({ tipo: "cerchio", x, z, r: L * 0.75 });
+          break;
+        }
+        case "italiano": {
+          if (c % 2 === 0) {
+            // fontana con vasca, zampillo e statua
+            if (!liberoTerra(x, z, 2.2)) break;
+            metti(geoU.cil, kit.mat(COL.pietra), x, 0, z, 3.6, 0.5, 3.6);
+            piatto(new THREE.CircleGeometry(1.6, 16), acquaPozza(), x, 0.52, z);
+            metti(geoU.cil, kit.mat(COL.pietra), x, 0, z, 0.4, 1.6, 0.4);
+            metti(geoU.cono, kit.mat("#f1ece2"), x, 1.6, z, 0.6, 1.1, 0.6);
+            occupa({ tipo: "cerchio", x, z, r: 2.2 });
+          } else {
+            // rovine romane: colonne e un architrave, con filare di cipressi
+            if (!liberoTerra(x, z, 3)) break;
+            const ca = Math.cos(rot), sa = Math.sin(rot);
+            for (let i = 0; i < 4; i++) metti(geoU.cil, kit.mat("#f3ecde"), x + ca * (i - 1.5) * 1.3, 0, z + sa * (i - 1.5) * 1.3, 0.45, i === 3 ? 1.6 : 3, 0.45);
+            metti(geoU.cubo, kit.mat("#f3ecde"), x - ca * 0.65, 3, z - sa * 0.65, 3.4, 0.4, 0.6, -rot);
+            for (let i = 0; i < 5; i++) pianta("cipresso", x - sa * 2.4 + ca * (i - 2) * 1.4, z + ca * 2.4 + sa * (i - 2) * 1.4, 0.9, 0, 1, false);
+            occupa({ tipo: "cerchio", x, z, r: 3 });
+          }
+          break;
+        }
+      }
+    }
+  }
+  /** Aurora boreale: nastri nel cielo del settore con un gradiente animato (fermo se riduci, C11.2). */
+  function aurora(S: Settore) {
+    const nastri = scala < 1 ? 2 : 3;
+    for (let i = 0; i < nastri; i++) {
+      const m = new THREE.ShaderMaterial({
+        uniforms: { tempo: { value: i * 1.7 } },
+        transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+        vertexShader: "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+        fragmentShader: "uniform float tempo; varying vec2 vUv; void main(){ float onda = 0.5 + 0.5 * sin(vUv.x * 18.0 + tempo); float a = smoothstep(0.0, 0.35, vUv.y) * (1.0 - vUv.y) * (0.45 + 0.55 * onda) * smoothstep(0.0, 0.1, vUv.x) * smoothstep(1.0, 0.9, vUv.x); vec3 c = mix(vec3(0.2, 1.0, 0.6), vec3(0.5, 0.4, 1.0), vUv.y); gl_FragColor = vec4(c, a * 0.55); }",
+      });
+      propri.push(m);
+      aurore.push(m);
+      const r = rE * (0.85 - i * 0.08), a0 = S.a0 + S.da * 0.1, da = S.da * 0.8;
+      const geo = g(new THREE.CylinderGeometry(r, r, 14, 40, 1, true, -(a0 + da) + Math.PI / 2, da));
+      const me = new THREE.Mesh(geo, m);
+      me.position.set(cx, 26 + i * 5, cz);
+      me.renderOrder = -1;
+      gruppo.add(me);
+    }
+  }
   let geoSculture: THREE.BufferGeometry[] | null = null;
   let matLuce: THREE.MeshBasicMaterial | null = null;
   for (const S of settori) {
@@ -766,6 +1043,8 @@ export function generaPaesaggio(kit: Kit, o: OpzioniPaesaggio): Paesaggio {
         const l = new THREE.Mesh(g(new THREE.SphereGeometry(0.35, 10, 8)), matLuce); l.position.set(x, h + 0.3, z); gruppo.add(l); luci.push(l);
         occupa({ tipo: "cerchio", x, z, r: 0.8 });
       }
+    } else if (S.def.amplificato) {
+      decoriAmplificati(S, nD);
     }
   }
 
@@ -776,6 +1055,12 @@ export function generaPaesaggio(kit: Kit, o: OpzioniPaesaggio): Paesaggio {
       case "montagna": return u < 0.88 ? "pino" : "cono";
       case "mare": return "palma";
       case "campagna": return u < 0.85 ? "tondo" : "cono";
+      case "savana": return u < 0.8 ? "acacia" : "baobab";
+      case "polo": return "pino-neve";
+      case "cinese": return u < 0.6 ? "bambu" : "ciliegio";
+      case "russo": return u < 0.65 ? "betulla" : "pino-neve";
+      case "americano": return u < 0.8 ? "tondo" : "cono";
+      case "italiano": return u < 0.55 ? "cipresso" : "pino-marittimo";
       default: return u < 0.8 ? "tondo" : "cono";
     }
   };
@@ -838,6 +1123,7 @@ export function generaPaesaggio(kit: Kit, o: OpzioniPaesaggio): Paesaggio {
     istanzia(neve, matNeve, lista);
   }
   if (colline.length) istanzia(new THREE.SphereGeometry(1, 9, 5, 0, DUE_PI, 0, Math.PI / 2), kit.mat("#ffffff", { flatShading: true }), colline);
+  extraIst.forEach((e) => istanzia(e.geo, e.m, e.lista, false));
   if (rocce.length) istanzia(new THREE.DodecahedronGeometry(1, 0).translate(0, 0.35, 0), matRoccia, rocce);
 
   let liberato = false;
@@ -847,6 +1133,7 @@ export function generaPaesaggio(kit: Kit, o: OpzioniPaesaggio): Paesaggio {
     aggiorna(t: number) {
       onde.forEach((x, i) => { x.position.y = Math.sin(t * 1.5 + i) * 0.12 + (x.userData.y0 ?? 0); x.rotation.y += 0.002; });
       luci.forEach((l, i) => { l.visible = Math.sin(t * 3 + i) > -0.3; });
+      aurore.forEach((m, i) => { m.uniforms.tempo.value = t * 0.4 + i * 1.7; });
     },
     dispose() {
       if (liberato) return;

@@ -1,7 +1,7 @@
 // Costanti, esclusioni, schemi delle richieste e tipi di trasporto per "collega una cartella di progetto".
 // Modulo isomorfo: usato dalle route server e dalla UI, quindi nessun import di Node.
 import { z } from "zod";
-import type { Evidenza, StatoDeploy } from "./types";
+import type { Evidenza, Progetto, StatoDeploy } from "./types";
 
 // ---------- limiti dell'analisi ----------
 export const MAX_FEATURE_MVP = 8;
@@ -30,6 +30,7 @@ export const ESCLUSIONI = {
   cartelle: [
     "node_modules", ".git", ".next", ".nuxt", ".svelte-kit", ".turbo", ".vercel", ".netlify", "dist", "build", "out",
     "coverage", "target", "vendor", ".venv", "venv", "__pycache__", ".cache", ".gradle", "Pods", "graphify-out", ".claude",
+    ".obsidian", ".trash",
   ],
   file: [".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "id_rsa*", "*.keystore", "*credentials*", "*secret*"],
   binari: [
@@ -111,11 +112,35 @@ export const redigiSegreti = (s: string): string =>
 export type CodiceErrore =
   | "non-locale" | "percorso-non-valido" | "percorso-vietato" | "non-trovato" | "non-directory" | "senza-codice"
   | "esclusioni-mancanti" | "graphify-assente" | "occupato" | "timeout" | "annullato" | "graphify-errore" | "grafo-non-valido"
-  | "grafo-troppo-grande" | "grafo-cambiato" | "ai-non-disponibile";
+  | "grafo-troppo-grande" | "grafo-cambiato" | "ai-non-disponibile"
+  | "tipo-non-supportato" | "senza-documenti" | "senza-contenuto" | "ai-disattivata" | "grafo-assente" | "vista-scaduta" | "in-pausa";
+
+// ---------- livello da un conteggio (palazzi dei documenti) ----------
+// 0→0, 1→1, 2-3→2, 4-7→3, 8-15→4, ≥16→5
+export function livelloDaConteggio(n: number): Progetto["livello"] {
+  if (!Number.isFinite(n) || n < 1) return 0;
+  if (n < 2) return 1;
+  if (n < 4) return 2;
+  if (n < 8) return 3;
+  if (n < 16) return 4;
+  return 5;
+}
 
 // ---------- schemi delle richieste ----------
 export const RichiestaPercorso = z.object({ percorso: z.string().min(1).max(1024) });
 export type RichiestaPercorso = z.infer<typeof RichiestaPercorso>;
+
+export const TipoCittaSchema = z.enum(["progetto", "documenti", "attivita"]);
+
+// verifica: tipo facoltativo; le altre route lo rendono obbligatorio con RichiestaOrigineTipo
+export const RichiestaOrigine = RichiestaPercorso.extend({ tipo: TipoCittaSchema.optional() });
+export type RichiestaOrigine = z.infer<typeof RichiestaOrigine>;
+
+export const RichiestaOrigineTipo = RichiestaPercorso.extend({ tipo: TipoCittaSchema });
+export type RichiestaOrigineTipo = z.infer<typeof RichiestaOrigineTipo>;
+
+export const RichiestaAggiorna = RichiestaOrigineTipo.extend({ improntaGrafo: z.string().regex(/^[0-9a-f]{16}$/).optional() });
+export type RichiestaAggiorna = z.infer<typeof RichiestaAggiorna>;
 
 export const RichiestaAnalisi = RichiestaPercorso.extend({ impronta: z.string().regex(/^[0-9a-f]{16}$/) });
 export type RichiestaAnalisi = z.infer<typeof RichiestaAnalisi>;

@@ -28,6 +28,12 @@ export function Campione({ stile, colore = "#ff6b2c" }: { stile: Stile; colore?:
     d.tetto === "spiovente" ? <polygon points="4,16 20,4 36,16" fill={d.coloreTetto} /> :
     d.tetto === "cupola" ? <path d="M8 16 A12 12 0 0 1 32 16 Z" fill={d.coloreTetto} /> :
     d.tetto === "vetro" ? <polygon points="8,16 20,6 32,16" fill={d.coloreTetto} opacity=".7" /> :
+    d.tetto === "paglia" ? <polygon points="2,17 20,3 38,17" fill={d.coloreTetto} /> :
+    d.tetto === "ghiaccio" ? <polygon points="12,16 20,1 28,16" fill={d.coloreTetto} opacity=".85" /> :
+    d.tetto === "pagoda" ? <><path d="M2 16 Q20 8 38 16 L38 12 Q20 6 2 12 Z" fill={d.coloreTetto} /><path d="M10 9 Q20 3 30 9 L30 6 Q20 1 10 6 Z" fill={d.coloreTetto} /></> :
+    d.tetto === "cipolla" ? <><rect x="16" y="11" width="8" height="5" fill="#f4efe6" /><path d="M20 1 C27 5 28 10 20 11 C12 10 13 5 20 1 Z" fill={d.coloreTetto} /></> :
+    d.tetto === "gradoni" ? <><rect x="11" y="12" width="18" height="4" fill={d.coloreTetto} /><rect x="15" y="8" width="10" height="4" fill={d.coloreTetto} /><rect x="19" y="2" width="2" height="6" fill={d.coloreTetto} /></> :
+    d.tetto === "timpano" ? <polygon points="6,16 20,8 34,16" fill={d.coloreTetto} /> :
     d.tetto === "terrazza" ? <><rect x="6" y="13" width="28" height="3" fill={d.coloreTetto} /><rect x="10" y="7" width="20" height="2" fill="#c9a46a" /></> :
     <rect x="6" y="13" width="28" height="3" fill={d.coloreTetto} />;
   return (

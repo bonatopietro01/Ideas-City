@@ -1,46 +1,94 @@
 # AIdeaCity
 
-Trasforma un second brain (cartella Markdown/Obsidian) in una **città delle idee** 3D da esplorare.
-Ogni progetto è un edificio, ogni tappa un piano, e i cartelli rossi mostrano **cosa manca**.
+Trasforma un **progetto di codice** in una città 3D da pianificare. AIdeaCity legge la cartella con
+Graphify: ogni parte del progetto diventa un palazzo, e la città
+mostra a che livello è il progetto, su cosa lavorare adesso e in che ordine.
+
+L'obiettivo è incentivare un piano per il codice: oggi, con gli agenti, conta soprattutto sapere cosa costruire e
+in che ordine.
+
+Tutto funziona in locale e senza chiamate a Claude: i file non escono dal computer.
 
 ## Avvio
 
+Serve Graphify installato e raggiungibile dal terminale (`graphify --help`).
+
 ```powershell
 npm install
-copy .env.local.example .env.local   # poi inserisci la tua ANTHROPIC_API_KEY
 npm run dev
 ```
 
-Apri http://localhost:3000.
+Apri http://127.0.0.1:3000, premi **Nuova città** e incolla il percorso della cartella del progetto.
 
-## Come legge le note
+## Come si legge la città
 
-| Nel Markdown | Nella città |
+| Nella città | Da dove viene |
 |---|---|
-| cartella di primo livello | quartiere |
-| nota con checkbox o `tipo: progetto` | edificio |
-| `- [x]` / `- [/]` / `- [ ]` / `- [?]` | piano illuminato / spento / impalcatura / impalcatura rossa |
-| `livello: 0-5` o `stato:` nel frontmatter | livello (cartello → gru → tetto → antenna) |
-| `[[link]]` a un'altra nota-progetto | strada tra i due edifici |
+| palazzo | una parte del progetto (feature o modulo), ricavata dal grafo di Graphify |
+| altezza del palazzo | quanto è grande quella parte nel grafo (da 2 a 12 piani) |
+| piani illuminati / spenti | quanto è sviluppata: livello stimato dal codice |
+| impalcatura | lavoro da fare (TODO, codice incompleto, test mancanti, milestone aperte) |
+| impalcatura rossa | qualcosa da chiarire (idea non integrata, palazzo isolato) |
+| gru, tetto, antenna, bandiera | livello del palazzo: 0 Terreno → 5 Inaugurato |
+| strade e collegamenti | dipendenze tra le parti, più spesse quanto più forte è il legame |
 
-Con **Analisi AI** attiva, Claude (`claude-opus-5-5`) legge tutte le note, raggruppa i progetti anche senza checkbox
-e scrive le lacune: passi mancanti, decisioni da prendere, ipotesi mai verificate, collegamenti utili.
-Senza AI le lacune vengono da regole semplici (nessuna tappa, tappe "da chiarire", progetto isolato…).
+Il **livello** è una stima locale, che si può correggere a mano e che sopravvive agli aggiornamenti:
 
-Si può anche importare il `data.json` dell'artefatto originale.
+| Livello | Quando |
+|---|---|
+| 0 | nessun file |
+| 1 | tutto incompleto |
+| 2 | molti stub o TODO |
+| 3 | codice senza test |
+| 4 | codice con test |
+| 5 | test e deploy |
+
+Nella città trovi:
+- il pannello **Edifici**, con livello, stato, file, test e prossimo passo di ogni palazzo;
+- il **Piano**, con l'ordine di lavoro, il palazzo su cui lavorare adesso e i file da cui partire;
+- **Aggiungi un'idea** per ogni palazzo: l'app la colloca nel piano e produce la riga da copiare nel contesto;
+- **Vedi grafo**, che apre subito il grafo per palazzi; da lì si passa al grafo completo, con le posizioni dei nodi già
+  calcolate sul server;
+- **Aggiorna dalla cartella**, che rilegge il progetto con `graphify update` e mostra le differenze prima di applicarle.
+
+### Contesto con milestone
+
+Se nella radice del progetto c'è un `CONTESTO.md` valido, le sue milestone guidano il livello, il piano e le
+impalcature. L'app non lo scrive: genera un prompt da copiare nel tuo assistente, che produce il file nel formato giusto.
+
+### Stili
+
+Città, Tech, Mare, Montagna, Campagna e Arte, più sei stili "amplificati":
+- **Savana:** capanne di fango;
+- **Polo Nord:** ghiaccio e aurora;
+- **Cinese:** pagode;
+- **Russo:** cupole a cipolla;
+- **Americano:** grattacieli di vetro;
+- **Italiano:** pietra romana, gotica e rinascimentale.
+
+### In pausa
+
+Le città di documenti e di attività e l'export per Obsidian sono in pausa (`src/lib/funzioni.ts`). Le città già salvate di
+questi tipi restano visibili in sola lettura.
 
 ## Struttura
 
-- `src/lib/parse-vault.ts` — analisi locale del vault
-- `src/app/api/analizza/route.ts` — analisi AI con Claude (output strutturato)
-- `src/components/city-scene.ts` — motore 3D (three.js)
-- `src/lib/score.ts` — punteggio della città
-- `public/esempio/` — vault di esempio
+| Percorso | Contenuto |
+|---|---|
+| `src/lib/server/` | verifica del percorso, Graphify, analisi locale, segnali, vista del grafo (`grafo-veloce.ts`) |
+| `src/lib/livello.ts`, `src/lib/piano.ts` | livello stimato, piano, ordine di lavoro, impalcature |
+| `src/lib/idee-locali.ts`, `src/lib/contesto.ts` | collocazione delle idee, lettura di `CONTESTO.md` e prompt |
+| `src/components/city-scene.ts`, `altezza.ts` | scena 3D della città e pila dei piani |
+| `src/components/city-layout.ts`, `collegamenti-scene.ts` | isolati e rete dei collegamenti |
+| `src/components/landscape.ts` | paesaggio |
+| `src/components/world-scene.ts` | vista del mondo |
+| `src/components/GrafoPalazzi.tsx`, `VistaGrafo.tsx` | grafo per palazzi e grafo completo |
+| `agent-kit/` | prompt, contratti e report del lavoro con gli agenti |
 
 ## Roadmap
 
-1. **MVP personale** (fatto): import → analisi → città esplorabile con "cosa manca".
-2. **Città condivise**: account, città pubblicate con link, visita alle città degli altri (es. Supabase).
-3. **Punteggi e classifica annuale**: punti per tappe completate, livelli saliti e lacune risolte, con storico per
-   evitare che si gonfino i numeri. I premi di fine anno in Italia rientrano nei *concorsi a premio* (DPR 430/2001):
-   va verificato con un consulente prima del lancio.
+1. **Fatto:** pianificare un progetto di codice con Graphify (livello, edifici, piano, idee, impalcature).
+2. **Prossimo:** riattivare documenti e wiki, e le attività.
+3. **Città condivise:** account, città pubblicate con link, visita alle città degli altri.
+4. **Punteggi e classifica annuale:** i premi di fine anno in Italia rientrano nei *concorsi a premio*
+   (DPR 430/2001), quindi va verificato con un consulente prima del lancio.

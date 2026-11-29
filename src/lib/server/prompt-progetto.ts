@@ -237,6 +237,34 @@ const pesoVerso = (pesi: PesiGruppi, a: string, b: string): number => {
   return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0;
 };
 
+/**
+ * Collegamenti tra edifici dai pesi tra gruppi (punto 8 di postAnalisi, estratto per i palazzi dei documenti, P1 §3.3).
+ * Per ogni id, in ordine: candidati con peso orientato ≥ PESO_MIN_COLLEGAMENTO, ordinati per peso della coppia
+ * (A→B + B→A) decrescente e poi per id, al massimo MAX_COLLEGAMENTI_PER_EDIFICIO. `collegamenti` è simmetrico.
+ */
+export function collegamentiDaPesi(
+  ids: string[],
+  pesi: PesiGruppi,
+): { relazioni: Map<string, Relazione[]>; collegamenti: Map<string, Set<string>> } {
+  const relazioni = new Map<string, Relazione[]>();
+  for (const a of ids) {
+    const candidati = ids
+      .filter((b) => b !== a && pesoVerso(pesi, a, b) >= PESO_MIN_COLLEGAMENTO)
+      .map((b) => ({ b, verso: pesoVerso(pesi, a, b), coppia: pesoVerso(pesi, a, b) + pesoVerso(pesi, b, a) }))
+      .sort((x, y) => y.coppia - x.coppia || cmp(x.b, y.b))
+      .slice(0, MAX_COLLEGAMENTI_PER_EDIFICIO);
+    relazioni.set(a, candidati.map((c) => ({ verso: c.b, peso: c.verso })));
+  }
+  const collegamenti = new Map<string, Set<string>>(ids.map((id) => [id, new Set<string>()]));
+  for (const [a, rel] of relazioni) {
+    for (const r of rel) {
+      collegamenti.get(a)?.add(r.verso);
+      collegamenti.get(r.verso)?.add(a);
+    }
+  }
+  return { relazioni, collegamenti };
+}
+
 // ---------- post-elaborazione dell'analisi (§4.2) ----------
 export interface ContestoAnalisi {
   percorso: string; // realpath assoluto: va solo in `origine`, mai nel prompt
@@ -266,7 +294,8 @@ interface Lavoro {
   lacune: Lacuna[];
 }
 
-export function postAnalisi(out: UscitaAnalisi, ctx: ContestoAnalisi): Proposta {
+/** `opz.locale`: analisi deterministica (D3), il livello arriva già da livelloDaSegnali e non si azzera fuori MVP. */
+export function postAnalisi(out: UscitaAnalisi, ctx: ContestoAnalisi, opz: { locale?: boolean } = {}): Proposta {
   const perPercorso = new Map(ctx.file.filter((f) => !escluso(f.p)).map((f) => [normPercorso(f.p), f]));
   const evidenzePerId = new Map(ctx.segnali.evidenze.map((e) => [e.id, e]));
   const deployProgetto = ctx.segnali.deployProgetto;
@@ -363,7 +392,7 @@ export function postAnalisi(out: UscitaAnalisi, ctx: ContestoAnalisi): Proposta 
     let livello = Math.max(0, Math.min(5, Math.round(f.o.livello)));
     // 5 richiede deploy "si" (LIVELLI); nessun altro tetto deterministico: la brevità non abbassa il livello
     if (f.deploy !== "si") livello = Math.min(livello, 4);
-    if (!f.mvp) livello = 0;
+    if (!f.mvp && !opz.locale) livello = 0;
     f.livello = livello as Progetto["livello"];
     f.grado = f.fonti.reduce((n, p) => n + (perPercorso.get(p)?.grado ?? 0), 0);
     f.lacune = f.o.lacune
@@ -380,23 +409,7 @@ export function postAnalisi(out: UscitaAnalisi, ctx: ContestoAnalisi): Proposta 
 
   // 8. collegamenti solo da relazioni EXTRACTED tra le fonti (C4.1); Claude non ne produce
   const gruppi: Record<string, string[]> = Object.fromEntries(lavoro.map((f) => [f.id, f.fonti]));
-  const pesi = pesiTraGruppi(ctx.relazioni, gruppi) as PesiGruppi;
-  const relazioni = new Map<string, Relazione[]>();
-  for (const a of lavoro) {
-    const candidati = lavoro
-      .filter((b) => b.id !== a.id && pesoVerso(pesi, a.id, b.id) >= PESO_MIN_COLLEGAMENTO)
-      .map((b) => ({ b: b.id, verso: pesoVerso(pesi, a.id, b.id), coppia: pesoVerso(pesi, a.id, b.id) + pesoVerso(pesi, b.id, a.id) }))
-      .sort((x, y) => y.coppia - x.coppia || cmp(x.b, y.b))
-      .slice(0, MAX_COLLEGAMENTI_PER_EDIFICIO);
-    relazioni.set(a.id, candidati.map((c) => ({ verso: c.b, peso: c.verso })));
-  }
-  const collegamenti = new Map<string, Set<string>>(lavoro.map((f) => [f.id, new Set<string>()]));
-  for (const [a, rel] of relazioni) {
-    for (const r of rel) {
-      collegamenti.get(a)?.add(r.verso);
-      collegamenti.get(r.verso)?.add(a);
-    }
-  }
+  const { relazioni, collegamenti } = collegamentiDaPesi(lavoro.map((f) => f.id), pesiTraGruppi(ctx.relazioni, gruppi));
 
   // 9. edifici
   const data = dataLeggibile(ctx.adesso);
