@@ -7,7 +7,9 @@ import {
   AnalisiEdificio, Ambito, Citta, ContenutoOrigine, ContestoCitta, ContestoLetto, Evidenza, Idea, IdeaProposta, IntegrazioneIdea,
   Lacuna, Mondo, MonumentoProgetto, OrigineCartella, PALETTE, Progetto, Proposta, Relazione, StatoDeploy, StatoGrafo, Stile, Tappa,
   SegnaliEdificio, TipoCitta, TipoEdificio,
+  CampoVoce, ErroreLavoro, FileLavoro, Gantt, LavoroCitta, PianoGanttLetto, ProgressoLetto, StatoVoce, VoceGantt,
 } from "./types";
+import { STATI_VOCE } from "./types";
 
 export const oggi = () => new Date().toISOString().slice(0, 10);
 const dataIt = () => new Date().toLocaleDateString("it-IT");
@@ -156,7 +158,14 @@ function normOrigine(x: unknown): OrigineCartella | undefined {
     ...(CONTENUTI.has(contenuto as ContenutoOrigine) ? { contenuto: contenuto as ContenutoOrigine } : {}),
     ...(str(firma) ? { firma } : {}),
     ...(grafo ? { grafo } : {}),
+    ...(Array.isArray(x.script) ? { script: scriptValidi(x.script) } : {}),
   };
+}
+
+/** Nomi degli script di package.json: max 20, /^[\w:.-]{1,40}$/, senza duplicati. */
+export function scriptValidi(x: unknown): string[] {
+  if (!Array.isArray(x)) return [];
+  return [...new Set(x.filter((s): s is string => str(s) && /^[\w:.-]{1,40}$/.test(s)))].slice(0, 20);
 }
 
 // ---------- contesto (CONTESTO.md letto) ----------
@@ -181,9 +190,146 @@ function datiContestoValidi(x: unknown): ContestoLetto | null {
     milestone: x.milestone as ContestoLetto["milestone"],
     prossimo: x.prossimo,
     fuoriMvp: x.fuoriMvp,
+    ...(strArr(x.vincoli) ? { vincoli: x.vincoli } : {}),
+    ...(strArr(x.decisioni) ? { decisioni: x.decisioni } : {}),
+    ...(strArr(x.convenzioni) ? { convenzioni: x.convenzioni } : {}),
+    ...(num(x.righe) ? { righe: x.righe } : {}),
     errori: x.errori as ContestoLetto["errori"],
     valido: x.valido,
   };
+}
+
+// ---------- Gantt e file di lavoro (contratto contesto-gantt §1.1) ----------
+const RE_GIORNO = /^\d{4}-\d{2}-\d{2}$/;
+const CAMPI_VOCE = new Set<CampoVoce>(["titolo", "inizio", "durata", "dipende", "stato", "note", "ordine", "criteri", "milestone"]);
+const intero = (x: unknown): x is number => typeof x === "number" && Number.isInteger(x);
+const clampN = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
+
+/** Toglie gli archi che chiudono un ciclo: visita in profondità per id crescente, vicini per id crescente. */
+export function rompiCicli(voci: VoceGantt[]): VoceGantt[] {
+  const per = new Map(voci.map((v) => [v.id, v]));
+  const togli = new Map<string, Set<string>>();
+  const colore = new Map<string, 1 | 2>();
+  const visita = (id: string) => {
+    colore.set(id, 1);
+    for (const d of [...(per.get(id)?.dipende ?? [])].sort()) {
+      const c = colore.get(d);
+      if (c === 1) { (togli.get(id) ?? togli.set(id, new Set()).get(id)!).add(d); continue; }
+      if (!c && per.has(d)) visita(d);
+    }
+    colore.set(id, 2);
+  };
+  for (const id of [...per.keys()].sort()) if (!colore.has(id)) visita(id);
+  if (!togli.size) return voci;
+  return voci.map((v) => (togli.has(v.id) ? { ...v, dipende: v.dipende.filter((d) => !togli.get(v.id)!.has(d)) } : v));
+}
+
+export function normGantt(x: unknown): Gantt | undefined {
+  if (!ogg(x) || x.formato !== 1 || !str(x.inizio) || !RE_GIORNO.test(x.inizio) || !Array.isArray(x.voci)) return undefined;
+  const visti = new Set<string>();
+  let voci: VoceGantt[] = [];
+  for (const v of x.voci) {
+    if (!ogg(v) || !str(v.id) || v.id.length < 1 || v.id.length > 200 || visti.has(v.id)) continue;
+    if (!STATI_VOCE.includes(v.stato as StatoVoce)) continue;
+    if (!intero(v.inizio) || !intero(v.durata) || !intero(v.ordine)) continue;
+    const o = ogg(v.origine) ? v.origine : {};
+    const tipoO = o.tipo === "palazzo" || o.tipo === "passo" || o.tipo === "utente" ? o.tipo : "utente";
+    const titolo = (str(v.titolo) ? v.titolo.trim() : "").slice(0, 120) || "Voce senza titolo";
+    visti.add(v.id);
+    const mod = Array.isArray(v.modificata) ? [...new Set(v.modificata.filter((c): c is CampoVoce => CAMPI_VOCE.has(c as CampoVoce)))] : [];
+    voci.push({
+      id: v.id,
+      titolo,
+      madre: str(v.madre) ? v.madre : null,
+      origine: { tipo: tipoO, ...(str(o.palazzo) ? { palazzo: o.palazzo } : {}), ...(str(o.chiave) ? { chiave: o.chiave } : {}) },
+      inizio: clampN(v.inizio, 0, 3650),
+      durata: clampN(v.durata, 1, 365),
+      dipende: strArr(v.dipende) ? [...new Set(v.dipende)] : [],
+      stato: v.stato as StatoVoce,
+      note: str(v.note) ? v.note.slice(0, 2000) : "",
+      ordine: clampN(v.ordine, -1_000_000, 1_000_000),
+      criteri: strArr(v.criteri) ? v.criteri.map((c) => c.slice(0, 200)).filter((c) => c.trim()).slice(0, 5) : [],
+      ...(str(v.milestone) && /^M[1-9]\d{0,2}$/.test(v.milestone) ? { milestone: v.milestone } : {}),
+      ...(v.proposta === true ? { proposta: true as const } : {}),
+      ...(v.sparita === true ? { sparita: true as const } : {}),
+      ...(mod.length ? { modificata: mod } : {}),
+      ...(v.statoDa === "app" || v.statoDa === "agente" || v.statoDa === "codice" ? { statoDa: v.statoDa } : {}),
+    });
+  }
+  // al massimo 300 voci: si scartano prima quelle con ordine più alto
+  if (voci.length > 300) {
+    const tenute = new Set([...voci].sort((a, b) => a.ordine - b.ordine || (a.id < b.id ? -1 : 1)).slice(0, 300).map((v) => v.id));
+    voci = voci.filter((v) => tenute.has(v.id));
+  }
+  const per = new Map(voci.map((v) => [v.id, v]));
+  // madre: solo verso una voce presente che non è a sua volta una sotto-voce
+  voci = voci.map((v) => {
+    const m = v.madre ? per.get(v.madre) : undefined;
+    return v.madre && (!m || m.madre !== null || m.id === v.id) ? { ...v, madre: null } : v;
+  });
+  const madreDi = new Map(voci.map((v) => [v.id, v.madre]));
+  voci = voci.map((v) => ({
+    ...v,
+    dipende: v.dipende.filter((d) => d !== v.id && madreDi.has(d) && madreDi.get(d) !== v.id && v.madre !== d),
+  }));
+  voci = rompiCicli(voci);
+  return {
+    formato: 1,
+    inizio: x.inizio,
+    creato: str(x.creato) ? x.creato : "",
+    aggiornato: str(x.aggiornato) ? x.aggiornato : "",
+    voci,
+    ...(strArr(x.rifiutate) ? { rifiutate: [...new Set(x.rifiutate)].slice(0, 1000) } : {}),
+    ...(str(x.impronta) ? { impronta: x.impronta } : {}),
+    ...(str(x.scaricato) ? { scaricato: x.scaricato } : {}),
+    ...(baseValida(x.base) ? { base: baseValida(x.base)! } : {}),
+  };
+}
+
+function baseValida(x: unknown): Record<string, StatoVoce> | null {
+  if (!ogg(x)) return null;
+  const out: Record<string, StatoVoce> = {};
+  let n = 0;
+  for (const [k, v] of Object.entries(x)) {
+    if (n >= 500) break;
+    if (k.length <= 200 && STATI_VOCE.includes(v as StatoVoce)) { out[k] = v as StatoVoce; n++; }
+  }
+  return out;
+}
+function datiProgresso(x: unknown): ProgressoLetto | null {
+  if (!ogg(x) || x.formato !== 1 || !str(x.prossimo) || !strArr(x.bloccanti) || typeof x.valido !== "boolean") return null;
+  if (!(x.milestone === null || str(x.milestone)) || !(x.voce === null || str(x.voce))) return null;
+  const cp = ogg(x.checkpoint) ? x.checkpoint : null;
+  if (!cp || !str(cp.testo) || !(cp.data === null || str(cp.data))) return null;
+  if (!erroriValidi(x.errori)) return null;
+  return {
+    formato: 1, milestone: x.milestone, voce: x.voce, prossimo: x.prossimo.slice(0, 500),
+    checkpoint: { data: cp.data as string | null, testo: cp.testo.slice(0, 300) },
+    bloccanti: x.bloccanti.slice(0, 10), errori: x.errori as ErroreLavoro[], valido: x.valido,
+  };
+}
+function datiPianoGantt(x: unknown): PianoGanttLetto | null {
+  if (!ogg(x) || x.formato !== 1 || !Array.isArray(x.stati) || typeof x.valido !== "boolean" || !erroriValidi(x.errori)) return null;
+  const okS = x.stati.every((s) => ogg(s) && str(s.id) && STATI_VOCE.includes(s.stato as StatoVoce));
+  if (!okS) return null;
+  const stati = (x.stati as PianoGanttLetto["stati"]).slice(0, 500).map((s) => ({ id: s.id.slice(0, 200), stato: s.stato }));
+  const errori = (x.errori as ErroreLavoro[]).slice(0, 50).map((e) => ({ ...e, messaggio: e.messaggio.slice(0, 300) }));
+  return { formato: 1, stati, errori, valido: x.valido };
+}
+function erroriValidi(x: unknown): boolean {
+  return Array.isArray(x) && x.every((e) => ogg(e) && num(e.riga) && str(e.codice) && (e.gravita === "errore" || e.gravita === "avviso") && str(e.messaggio));
+}
+function fileLavoro<T>(x: unknown, nome: string, dati: (d: unknown) => T | null): FileLavoro<T> | undefined {
+  if (!ogg(x) || x.file !== nome) return undefined;
+  return { file: nome, impronta: str(x.impronta) ? x.impronta : null, letto: str(x.letto) ? x.letto : "", dati: dati(x.dati) };
+}
+export function normLavoro(x: unknown): LavoroCitta | undefined {
+  if (!ogg(x)) return undefined;
+  const progresso = fileLavoro(x.progresso, "PROGRESSO.md", datiProgresso);
+  const piano = fileLavoro(x.piano, "piano-gantt.json", datiPianoGantt);
+  if (!progresso || !piano) return undefined;
+  const pr = ogg(x.presenti) ? x.presenti : {};
+  return { progresso, piano, presenti: { agents: pr.agents === true, claude: pr.claude === true } };
 }
 
 // Il contesto si scarta solo se il nome del file non è valido; dati non validi → null (mai l'intero contesto)
@@ -302,6 +448,8 @@ export function normalizzaCitta(c: Partial<Citta> & { progetti: Progetto[] }): C
   const tipo = tipoValido(c.tipo) ?? deduciTipo({ nome, ambito, progetti, origine: o });
   const ctx = c.contesto === undefined ? undefined : normContesto(c.contesto);
   const idee = Array.isArray(c.idee) ? c.idee.map(normIdea) : undefined;
+  const g = c.gantt === undefined ? undefined : normGantt(c.gantt);
+  const l = c.lavoro === undefined ? undefined : normLavoro(c.lavoro);
   const conMonumento = (p: Progetto): Progetto => (tipo === "attivita" && !p.monumento ? { ...p, monumento: monumentoDi(p, { nome, ambito }) } : p);
   return {
     id: c.id ?? nuovoId("c"),
@@ -317,6 +465,8 @@ export function normalizzaCitta(c: Partial<Citta> & { progetti: Progetto[] }): C
     ...(ctx ? { contesto: ctx } : {}),
     ...(idee ? { idee } : {}),
     ...(c.modello === 2 ? { modello: 2 as const } : {}),
+    ...(g ? { gantt: g } : {}),
+    ...(l ? { lavoro: l } : {}),
   };
 }
 
@@ -375,6 +525,7 @@ export function applicaProposta(m: Mondo, prop: Proposta, gruppi: Gruppo[]): Mon
           ...(prop.origine ? { origine: prop.origine } : {}),
           ...(prop.tipo ? { tipo: prop.tipo } : {}),
           ...(prop.contesto ? { contesto: prop.contesto } : {}),
+          ...(prop.origine && prop.lavoro ? { lavoro: prop.lavoro } : {}),
           modello: 2,
         }),
       );
@@ -398,6 +549,7 @@ export function applicaProposta(m: Mondo, prop: Proposta, gruppi: Gruppo[]): Mon
         origine,
         ...(legata && prop.tipo ? { tipo: prop.tipo } : {}),
         ...(legata && prop.contesto ? { contesto: prop.contesto } : {}),
+        ...(legata && prop.lavoro ? { lavoro: prop.lavoro } : {}),
         ...(legata ? { modello: 2 as const } : {}),
       });
     }
@@ -476,11 +628,14 @@ export const nascondiProgetto = (m: Mondo, cittaId: string, pid: string, nascost
   }));
 
 // Aggiornamenti strutturali immediati (origine, contesto, tipo, modello); i campi non passati restano
-export function aggiornaOrigine(c: Citta, x: { origine?: OrigineCartella; contesto?: ContestoCitta; tipo?: TipoCitta; modello?: 2 }): Citta {
+export function aggiornaOrigine(
+  c: Citta, x: { origine?: OrigineCartella; contesto?: ContestoCitta; tipo?: TipoCitta; modello?: 2; lavoro?: LavoroCitta },
+): Citta {
   return normalizzaCitta({
     ...c,
     ...(x.origine ? { origine: x.origine } : {}),
     ...(x.contesto ? { contesto: x.contesto } : {}),
+    ...(x.lavoro ? { lavoro: x.lavoro } : {}),
     ...(x.tipo ? { tipo: x.tipo } : {}),
     ...(x.modello === 2 ? { modello: 2 as const } : {}),
     aggiornato: oggi(),

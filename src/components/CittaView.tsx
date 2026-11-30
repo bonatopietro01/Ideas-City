@@ -10,7 +10,7 @@ import { applicaRianalisi, confrontaRianalisi } from "@/lib/rianalisi";
 import { punteggio } from "@/lib/score";
 import { AMBITI, ELENCO_STILI, STILI } from "@/lib/stili";
 import { Citta, LIVELLI, LIVELLI_ATTIVITA, Mondo, Progetto, Proposta, STATI, StatoDeploy, TIPI_LACUNA } from "@/lib/types";
-import { BadgeAmbito, Campione, Modale, SceltaAmbito } from "./ui";
+import { BadgeAmbito, Campione, EsitoCopia, Modale, SceltaAmbito } from "./ui";
 import { ModificaEdificio } from "./EdificioForm";
 import { Riepilogo } from "./Riepilogo";
 import { PannelloContesto, statoContesto } from "./PannelloContesto";
@@ -19,6 +19,14 @@ import { AggiungiIdea } from "./AggiungiIdea";
 import { aggiornaOrigine, annullata, leggiContestoRemoto, messaggioErrore, NOMI_TIPO, type StatoApp } from "./progetto-client";
 import { Edifici, NOMI_FONTE, NOMI_STATO } from "./Edifici";
 import { PannelloPiano } from "./PianoCitta";
+import { Percorso } from "./Percorso";
+import { etichettaStato, Gantt, voceDiPalazzo } from "./Gantt";
+import { PannelloAgente } from "./PannelloAgente";
+import { dopoAggiornamento } from "@/lib/gantt";
+import { istruzioniVoce } from "@/lib/istruzioni";
+import { passiCitta, type IdPasso } from "@/lib/passi-citta";
+import { copiaNegliAppunti } from "./progetto-client";
+import type { Gantt as TGantt } from "@/lib/types";
 
 const PAUSA = "In pausa";
 const data = (iso?: string) => (iso ? new Date(iso).toLocaleString("it-IT", { dateStyle: "short", timeStyle: "short" }) : null);
@@ -55,6 +63,10 @@ export function CittaView({ mondo, cittaId, onMondo, onIndietro, onProposta, onC
   const [firmaCambiata, setFirmaCambiata] = useState(false);
   const [lavoro, setLavoro] = useState<string | null>(null);
   const [avviso, setAvviso] = useState<{ tipo: "ok" | "errore"; testo: string } | null>(null);
+  const [gantt, setGantt] = useState(false);
+  const [agente, setAgente] = useState(false);
+  const [apriVoce, setApriVoce] = useState<{ id: string; n: number } | null>(null);
+  const [copiaVoce, setCopiaVoce] = useState<{ id: string; esito: { ok: boolean; testo: string; contenuto: string } } | null>(null);
 
   // riferimenti aggiornati per le chiamate asincrone (evitano chiusure vecchie)
   const mondoRef = useRef(mondo);
@@ -97,7 +109,7 @@ export function CittaView({ mondo, cittaId, onMondo, onIndietro, onProposta, onC
 
   useEffect(() => { scena.current?.seleziona(sel); }, [sel]);
   const chiudi = useCallback(() => { setSel(null); setModifica(false); }, []);
-  const modale = modCitta || riepilogo || contesto || grafo || idea || !!ideaPalazzo || nascosti;
+  const modale = modCitta || riepilogo || contesto || grafo || idea || !!ideaPalazzo || nascosti || agente;
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if (e.key === "Escape" && !modale) chiudi(); };
     window.addEventListener("keydown", k);
@@ -128,11 +140,18 @@ export function CittaView({ mondo, cittaId, onMondo, onIndietro, onProposta, onC
       }
       const aggiornati = differenze.filter((d) => d.tipo === "aggiornato").map((d) => d.id);
       const adesso = new Date().toISOString();
-      onMondoRef.current(aggiornaCitta(mondoRef.current, cittaId, (x) =>
-        applicaRianalisi(aggiornaOrigineCitta(x, { origine: prop.origine, contesto: prop.contesto, tipo: prop.tipo }), prop, abbinamenti, aggiornati, adesso)));
+      let avvisiGantt: string[] = [];
+      onMondoRef.current(aggiornaCitta(mondoRef.current, cittaId, (x) => {
+        // §4.4: origine e lavoro, rianalisi, poi riconciliazione del Gantt e stati scritti dall'agente
+        const base = aggiornaOrigineCitta(x, { origine: prop.origine, contesto: prop.contesto, tipo: prop.tipo, ...(prop.lavoro ? { lavoro: prop.lavoro } : {}) });
+        const dopo = dopoAggiornamento(applicaRianalisi(base, prop, abbinamenti, aggiornati, adesso), adesso);
+        avvisiGantt = dopo.avvisi;
+        return dopo.citta;
+      }));
+      const coda = avvisiGantt.length ? ` Gantt: ${avvisiGantt.join(" · ")}.` : "";
       const resto = differenze.filter((d) => d.tipo !== "aggiornato");
       if (resto.length) onPropostaRef.current({ ...prop, rianalisi: { cittaId, differenze: resto, abbinamenti } });
-      else setAvviso({ tipo: "ok", testo: r.invariato && !aggiornati.length ? "Niente di nuovo nella cartella." : "Città aggiornata dalla cartella." });
+      if (!resto.length || coda) setAvviso({ tipo: "ok", testo: (r.invariato && !aggiornati.length && !coda ? "Niente di nuovo nella cartella." : "Città aggiornata dalla cartella.") + coda });
     } catch (e) {
       if (annullata(e)) return;
       setAvviso({ tipo: "errore", testo: messaggioErrore(e, "Aggiornamento non riuscito.") });
@@ -153,8 +172,17 @@ export function CittaView({ mondo, cittaId, onMondo, onIndietro, onProposta, onC
     leggiContestoRemoto(o.percorso, c0.tipo ?? deduciTipo(c0), ac.signal)
       .then((r) => {
         setPrompt(r.prompt);
-        if (r.contesto.impronta !== c0.contesto?.impronta || !c0.contesto) {
-          onMondoRef.current(aggiornaCitta(mondoRef.current, cittaId, (x) => aggiornaOrigineCitta(x, { contesto: r.contesto })));
+        const lavoroCambiato = !!r.lavoro && (r.lavoro.piano.impronta !== c0.lavoro?.piano.impronta
+          || r.lavoro.progresso.impronta !== c0.lavoro?.progresso.impronta
+          || r.lavoro.presenti.agents !== c0.lavoro?.presenti.agents || r.lavoro.presenti.claude !== c0.lavoro?.presenti.claude);
+        if (r.contesto.impronta !== c0.contesto?.impronta || !c0.contesto || lavoroCambiato) {
+          let avvisiGantt: string[] = [];
+          onMondoRef.current(aggiornaCitta(mondoRef.current, cittaId, (x) => {
+            const dopo = dopoAggiornamento(aggiornaOrigineCitta(x, { contesto: r.contesto, ...(r.lavoro ? { lavoro: r.lavoro } : {}) }), new Date().toISOString());
+            avvisiGantt = dopo.avvisi;
+            return dopo.citta;
+          }));
+          if (avvisiGantt.length) setAvviso({ tipo: "ok", testo: `Gantt: ${avvisiGantt.join(" · ")}.` });
         }
         if (r.firma !== o.firma) setFirmaCambiata(true);
       })
@@ -174,10 +202,22 @@ export function CittaView({ mondo, cittaId, onMondo, onIndietro, onProposta, onC
   const seleziona = (id: string) => { setSel(id); setModifica(false); };
   const ordinati = [...visibili].sort((a, b) => a.quartiere.localeCompare(b.quartiere));
   const scala = p?.tipo === "attivita" ? LIVELLI_ATTIVITA : LIVELLI;
+  const passi = useMemo(() => passiCitta(citta, piano), [citta, piano]);
+  const conPercorso = !!citta.origine && !inPausa;
+  const salvaGantt = useCallback((g: TGantt) => {
+    onMondoRef.current(aggiornaCitta(mondoRef.current, cittaId, (c) => ({ ...c, gantt: g })));
+  }, [cittaId]);
+  const apriPasso = (id: IdPasso) => {
+    if (id === "grafo") setGrafo(true);
+    else if (id === "contesto") setContesto(true);
+    else if (id === "gantt") setGantt(true);
+    else setAgente(true);
+  };
+  const vp = p ? voceDiPalazzo(citta.gantt, p.id) : null;
   const msDi = p ? (citta.contesto?.dati?.milestone ?? []).filter((m) => m.palazzo && risolviPalazzo(m.palazzo, citta.progetti) === p.id) : [];
 
   return (
-    <div className={p ? "con-scheda" : ""}>
+    <div className={`${p ? "con-scheda" : ""}${gantt && conPercorso ? " con-gantt" : ""}`}>
       <div ref={host} className="scena" aria-label="Città 3D. Trascina per ruotare, rotella o pizzico per lo zoom, tocca un palazzo per aprirne la scheda." />
       <div className="top">
         <div className="titolo">
@@ -189,9 +229,8 @@ export function CittaView({ mondo, cittaId, onMondo, onIndietro, onProposta, onC
           <span className="punti" title={`${pt.milestoneFatte} milestone fatte · ${pt.livelli} livelli · ${pt.collegamenti} collegamenti`}>{pt.totale} punti</span>
           <span>{visibili.length} palazzi{pt.milestoneTotali ? ` · ${pt.milestoneFatte} di ${pt.milestoneTotali} milestone` : ""}</span>
           <div className="strumenti">
-            {citta.origine && <button className="mini accento" type="button" onClick={() => setGrafo(true)} disabled={!stato.cartelleLocali || inPausa} title={tPausa}>Vedi grafo</button>}
             <button className="mini" type="button" onClick={() => setIdea(true)} disabled={inPausa} title={tPausa}>Aggiungi un&apos;idea</button>
-            <button className="mini" type="button" onClick={() => setContesto(true)} disabled={inPausa} title={tPausa}>Contesto{sc !== "valido" ? " · da completare" : ""}</button>
+            {!conPercorso && <button className="mini" type="button" onClick={() => setContesto(true)} disabled={inPausa} title={tPausa}>Contesto{sc !== "valido" ? " · da completare" : ""}</button>}
             {citta.origine && (
               <button className="mini" type="button" onClick={() => aggiorna(false)} disabled={!leggibile || !!lavoro || inPausa}
                 title={inPausa ? PAUSA : leggibile ? `Rilegge ${citta.origine.nome}` : "Funziona solo con l'app avviata sul tuo computer"}>Aggiorna dalla cartella</button>
@@ -208,6 +247,10 @@ export function CittaView({ mondo, cittaId, onMondo, onIndietro, onProposta, onC
           {piano.frase}
           {!inPausa && citta.origine?.grafo?.aggiornato && <span> · grafo aggiornato il {data(citta.origine.grafo.aggiornato)}</span>}
         </p>
+        {conPercorso && (
+          <Percorso passi={passi} onApri={apriPasso}
+            disabilitati={stato.cartelleLocali ? undefined : { grafo: "Funziona solo con l'app avviata sul tuo computer" }} />
+        )}
         {!citta.origine && (
           <div className="banner" role="status">
             <span>Questa città non è collegata a niente: i palazzi sono in sola lettura.</span>
@@ -306,6 +349,23 @@ export function CittaView({ mondo, cittaId, onMondo, onIndietro, onProposta, onC
                   {inPausa && <p className="nota">Città in pausa: livello e piano valgono solo per i progetti di codice.</p>}
                 </div>
               )}
+              {vp && (
+                <div className="sez nel-gantt">
+                  <h3>Nel Gantt</h3>
+                  <p><b>{vp.titolo}</b> · <span className={`stato-voce ${vp.stato}`}>{etichettaStato(vp, piano)}</span> · {vp.durata} {vp.durata === 1 ? "giorno" : "giorni"}{vp.proposta ? " · proposta" : ""}{vp.sparita ? " · sparita" : ""}</p>
+                  <div className="azioni-riga">
+                    <button className="btn piccolo" type="button" onClick={() => { setGantt(true); setApriVoce({ id: vp.id, n: Date.now() }); }}>Apri nel Gantt</button>
+                    {citta.gantt && !vp.proposta && (
+                      <button className="btn piccolo" type="button" onClick={async () => {
+                        const t = istruzioniVoce(citta, piano, citta.gantt!, vp.id);
+                        const ok = await copiaNegliAppunti(t);
+                        setCopiaVoce({ id: vp.id, esito: { ok, testo: ok ? "Istruzioni copiate" : "Non riesco a copiare: il testo qui sotto è selezionato, copialo a mano (Ctrl+C).", contenuto: t } });
+                      }}>Copia istruzioni</button>
+                    )}
+                  </div>
+                  <EsitoCopia esito={copiaVoce?.id === vp.id ? copiaVoce.esito : null} />
+                </div>
+              )}
               <div className="sez">
                 <h3>Milestone{msPalazzo[p.id] ? ` · ${msPalazzo[p.id].fatte} fatte, ${msPalazzo[p.id].aperte} aperte` : ""}</h3>
                 {sc !== "valido" ? (
@@ -378,10 +438,10 @@ export function CittaView({ mondo, cittaId, onMondo, onIndietro, onProposta, onC
       {!p && (
         <div className="legenda">
           <strong>Come leggere la città</strong>
-          <div className="riga"><span className="sw pieno" />Piano illuminato: fatto</div>
-          <div className="riga"><span className="sw vuoto" />Piano spento: in corso</div>
-          <div className="riga"><span className="sw impalc" />Impalcatura: da fare</div>
+          <div className="riga"><span className="sw pieno" />Piano illuminato: implementato</div>
+          <div className="riga"><span className="sw impalc" />Piano con impalcatura: da implementare</div>
           <div className="riga"><span className="sw rosso" />Impalcatura rossa: da chiarire</div>
+          <div className="riga"><span className="sw solaio" />Solaio giallo: fin qui è fatto</div>
           <div className="riga"><span className="sw ponte" />Ponti: palazzi collegati tra loro</div>
         </div>
       )}
@@ -397,7 +457,14 @@ export function CittaView({ mondo, cittaId, onMondo, onIndietro, onProposta, onC
 
       {modCitta && <ModificaCitta citta={citta} onChiudi={() => setModCitta(false)} onSalva={(c) => { onMondo(aggiornaCitta(mondo, citta.id, () => c)); setModCitta(false); }} />}
       {riepilogo && <Riepilogo citta={[citta]} onChiudi={() => setRiepilogo(false)} />}
-      {contesto && <PannelloContesto citta={citta} prompt={promptCitta ?? prompt} onChiudi={() => setContesto(false)} />}
+      {contesto && <PannelloContesto citta={citta} piano={piano} prompt={promptCitta ?? prompt} onChiudi={() => setContesto(false)} />}
+      {gantt && conPercorso && (
+        <Gantt citta={citta} piano={piano} onGantt={salvaGantt} onSeleziona={seleziona} apri={apriVoce} inPausa={inPausa}
+          onChiudi={() => { setGantt(false); setApriVoce(null); }} />
+      )}
+      {agente && conPercorso && (
+        <PannelloAgente citta={citta} piano={piano} onGantt={salvaGantt} onApriGantt={() => { setAgente(false); setGantt(true); }} onChiudi={() => setAgente(false)} />
+      )}
       {grafo && citta.origine && (
         <VistaGrafo citta={citta} tipo={tipo} daAggiornare={firmaCambiata} graphify={stato.graphify.disponibile}
           onAggiorna={() => { setGrafo(false); void aggiorna(false); }} onChiudi={() => setGrafo(false)} />

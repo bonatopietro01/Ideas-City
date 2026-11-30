@@ -96,9 +96,9 @@
     "semantic_hash": ""
   },
   "src/components/CittaView.tsx": {
-    "mtime": 1795982511.0617628,
-    "seen": 1795983863.829217,
-    "ast_hash": "23433af087d062919105d1706b1f9362",
+    "mtime": 1796071553.737445,
+    "seen": 1796071792.918219,
+    "ast_hash": "6a4fdf6378de86b9daa01bf028de1bf8",
     "semantic_hash": ""
   },
   "src/components/EdificioForm.tsx": {
@@ -108,9 +108,9 @@
     "semantic_hash": ""
   },
   "src/components/MondoView.tsx": {
-    "mtime": 1795982448.855729,
-    "seen": 1795983863.8292375,
-    "ast_hash": "82c79ef4807ae859ae48369aa6ccf368",
+    "mtime": 1795984198.0398755,
+    "seen": 1796071792.918232,
+    "ast_hash": "13cc2f0b6170ee0abdfcad4d5f04297a",
     "semantic_hash": ""
   },
   "src/components/PropostaView.tsx": {
@@ -132,9 +132,9 @@
     "semantic_hash": ""
   },
   "src/components/city-scene.ts": {
-    "mtime": 1795983437.1287198,
-    "seen": 1795983863.8292766,
-    "ast_hash": "748c447a5a23097778bc456ad2fc7d27",
+    "mtime": 1796070473.396561,
+    "seen": 1796071792.9182541,
+    "ast_hash": "55dc0d4a9fbdc86b83a2805038d4f50f",
     "semantic_hash": ""
   },
   "src/components/landscape.ts": {
@@ -174,9 +174,9 @@
     "semantic_hash": "3766858861fdda960ebf8eef2ea4abbf"
   },
   "src/lib/mondo.ts": {
-    "mtime": 1795982098.3021934,
-    "seen": 1795982170.6322377,
-    "ast_hash": "7965b4ab425817db46ddaf601a82dea8",
+    "mtime": 1796070653.736403,
+    "seen": 1796071792.9182968,
+    "ast_hash": "e105a6af34ffe224e35410890c3345a5",
     "semantic_hash": ""
   },
   "src/lib/parse-vault.ts": {
@@ -198,9 +198,9 @@
     "semantic_hash": ""
   },
   "src/lib/types.ts": {
-    "mtime": 1795983018.2702272,
-    "seen": 1795983863.8294606,
-    "ast_hash": "9e8dbfabbcd1c616e89a908de0828f98",
+    "mtime": 1796070463.4044292,
+    "seen": 1796071792.9183452,
+    "ast_hash": "a9bd460ca257aabd9265615c91d3574e",
     "semantic_hash": ""
   },
   "tsconfig.json": {
@@ -240,15 +240,15 @@
     "semantic_hash": ""
   },
   "src/components/collegamenti-scene.ts": {
-    "mtime": 1795983496.2127767,
-    "seen": 1795983863.829281,
-    "ast_hash": "f9f8cfc29d57cda60bca5185ffd2f80f",
+    "mtime": 1795988095.2888868,
+    "seen": 1796071792.918256,
+    "ast_hash": "61750c4fea63d9a7024c6fb38937b7b0",
     "semantic_hash": ""
   },
   "src/components/progetto-client.ts": {
-    "mtime": 1795982387.0124853,
-    "seen": 1795983863.8292956,
-    "ast_hash": "6d878a85c2d823e74461314493bd72b0",
+    "mtime": 1796071327.7631342,
+    "seen": 1796071792.9182632,
+    "ast_hash": "31b38da594dfd234e2c80d931b8c7d91",
     "semantic_hash": ""
   },
   "src/lib/progetto.ts": {
@@ -258,9 +258,9 @@
     "semantic_hash": ""
   },
   "src/lib/rianalisi.ts": {
-    "mtime": 1795982088.9178274,
-    "seen": 1795982170.6322734,
-    "ast_hash": "6bbd647275116461da4a45b76b339b7d",
+    "mtime": 1796070662.6314788,
+    "seen": 1796071792.9183133,
+    "ast_hash": "5391bcd879b4d7767be29b32be5366b6",
     "semantic_hash": ""
   },
   "src/lib/server/errori.ts": {
@@ -282,9 +282,9 @@
     "semantic_hash": "296ba7545f86e7562a7314e4749eca68"
   },
   "src/lib/server/percorso.ts": {
-    "mtime": 1795982007.9998374,
-    "seen": 1795982170.6323316,
-    "ast_hash": "3f87ef1e2f669c806651a5f93785d122",
+    "mtime": 1796071183.7290235,
+    "seen": 1796071792.918332,
+    "ast_hash": "87bc5de33d4bc60caa8352980ca964a0",
     "semantic_hash": ""
   },
   "src/lib/server/progetto-grafo.ts": {
@@ -582,9 +582,9 @@
     "semantic_hash": ""
   },
   "README.md": {
-    "mtime": 1795268913.1252708,
-    "seen": 1795891170.8564212,
-    "ast_hash": "7510619ceb59d593a4d313b6f0fb2b4b",
+    "mtime": 1795989143.978074,
+    "seen": 1796071792.9184515,
+    "ast_hash": "02d0c38d28ff40abf81eae2885b9c4ca",
     "semantic_hash": ""
   },
   "agent-kit/WORKFLOW.md": {
@@ -756,9 +756,9 @@
     "semantic_hash": ""
   },
   "src/app/api/progetto/grafo/html/route.ts": {
-    "mtime": 1795981983.1450021,
-    "seen": 1795982170.631988,
-    "ast_hash": "97de6342cb3ca7d95fe26846650b13c6",
+    "mtime": 1795988091.200319,
+    "seen": 1796071792.918195,
+    "ast_hash": "aa4f3c1fcd12921120845a62aa32e09e",
     "semantic_hash": ""
   },
   "src/app/api/progetto/grafo/obsidian/route.ts": {
@@ -774,15 +774,15 @@
     "semantic_hash": ""
   },
   "src/components/PannelloContesto.tsx": {
-    "mtime": 1795903646.9812686,
-    "seen": 1795904082.3531177,
-    "ast_hash": "302adc449c1caf8ff458b84a02ea6dc2",
+    "mtime": 1796071486.676533,
+    "seen": 1796071792.9182367,
+    "ast_hash": "6375f842b3eaa7abfc13bf7dae25d44f",
     "semantic_hash": ""
   },
   "src/components/VistaGrafo.tsx": {
-    "mtime": 1795982387.3517714,
-    "seen": 1795983863.8292634,
-    "ast_hash": "26a5c8852fa702dd5df93b98047f8506",
+    "mtime": 1796069518.1636178,
+    "seen": 1796071792.9182472,
+    "ast_hash": "4b5bdf62271126e18dd4b40b362fe904",
     "semantic_hash": ""
   },
   "src/components/monumenti-scene.ts": {
@@ -792,9 +792,9 @@
     "semantic_hash": ""
   },
   "src/lib/contesto.ts": {
-    "mtime": 1795982028.1446884,
-    "seen": 1795982170.6322014,
-    "ast_hash": "72e25d8665344890f9497d30498f30c4",
+    "mtime": 1796070825.9801126,
+    "seen": 1796071792.9182787,
+    "ast_hash": "f81467fe7197b1cd18c284b4ce8345e1",
     "semantic_hash": ""
   },
   "src/lib/idee-locali.ts": {
@@ -816,21 +816,21 @@
     "semantic_hash": ""
   },
   "src/lib/server/documenti.ts": {
-    "mtime": 1795904564.0859218,
-    "seen": 1795980343.0348468,
-    "ast_hash": "cf0e820797ccd3fbf73da4991314dc0f",
+    "mtime": 1796071183.7269716,
+    "seen": 1796071792.9183197,
+    "ast_hash": "7b421ece9cc8597647b24c85a7f101f6",
     "semantic_hash": ""
   },
   "src/lib/server/grafo-citta.ts": {
-    "mtime": 1795903356.099609,
-    "seen": 1795904082.353211,
-    "ast_hash": "b3db6e26f1f067b80ac99d3ffc615080",
+    "mtime": 1796071168.8015442,
+    "seen": 1796071792.918324,
+    "ast_hash": "b861afb8590f89ffa26fa8f943489a87",
     "semantic_hash": ""
   },
   "src/lib/server/vista-grafo.ts": {
-    "mtime": 1795903267.5257928,
-    "seen": 1795904082.3532562,
-    "ast_hash": "7737185f77501aaa1738b9fbb5b6d904",
+    "mtime": 1795988074.6479933,
+    "seen": 1796071792.9183412,
+    "ast_hash": "030cef603d0508151963dbf9a9c39df5",
     "semantic_hash": ""
   },
   "agent-kit/reports/checkpoint-p0b-second-brain.md": {
@@ -870,15 +870,15 @@
     "semantic_hash": ""
   },
   "src/lib/piano.ts": {
-    "mtime": 1795981990.770296,
-    "seen": 1795982170.6322603,
-    "ast_hash": "06fcf38710df8a0dd0596ecfa698507b",
+    "mtime": 1796070600.9332783,
+    "seen": 1796071792.918309,
+    "ast_hash": "5cfafe1a4dd76b4ae9dbda2af1f4f1b4",
     "semantic_hash": ""
   },
   "agent-kit/prompts/focus-graphify-codice.md": {
-    "mtime": 1795981452.092777,
-    "seen": 1795982170.6327674,
-    "ast_hash": "6672a894c45c319ab2d519d377ed7cc8",
+    "mtime": 1795987854.1430252,
+    "seen": 1796071792.9184575,
+    "ast_hash": "4b8722d5ca06fdf2831c266067e38ffd",
     "semantic_hash": ""
   },
   "agent-kit/reports/contratto-p1-focus-graphify.md": {
@@ -888,9 +888,9 @@
     "semantic_hash": ""
   },
   "agent-kit/reports/taskstate-focus-graphify.md": {
-    "mtime": 1795983676.5500045,
-    "seen": 1795983863.8299215,
-    "ast_hash": "a6b59bb2d766a83f798bb98183b628fa",
+    "mtime": 1795988602.6492083,
+    "seen": 1796071792.9185307,
+    "ast_hash": "d0cc5587cf12e91d0c6c450e18260539",
     "semantic_hash": ""
   },
   "AggiungiIdea.tsx": {
@@ -912,9 +912,9 @@
     "semantic_hash": ""
   },
   "src/components/altezza.ts": {
-    "mtime": 1795983095.4652767,
-    "seen": 1795983863.8292677,
-    "ast_hash": "7db59955dde3a656d2acdf37254d7b26",
+    "mtime": 1796070510.050226,
+    "seen": 1796071792.9182494,
+    "ast_hash": "1af23565b8ab19800c30aacf7202b741",
     "semantic_hash": ""
   },
   "agent-kit/reports/checkpoint-fg-p2.md": {
@@ -957,6 +957,138 @@
     "mtime": 1795983831.373265,
     "seen": 1795983863.8299117,
     "ast_hash": "72128950c5d2c0915bbae14a3ee6acbd",
+    "semantic_hash": ""
+  },
+  "contesto.ts": {
+    "mtime": 1796070555.0464163,
+    "seen": 1796071792.9181626,
+    "ast_hash": "d41d8cd98f00b204e9800998ecf8427e",
+    "semantic_hash": ""
+  },
+  "src/components/Gantt.tsx": {
+    "mtime": 1796071634.360149,
+    "seen": 1796071792.9182281,
+    "ast_hash": "a80f46c8c81c92682749aaf4c9885e86",
+    "semantic_hash": ""
+  },
+  "src/components/GrafoPalazzi.tsx": {
+    "mtime": 1795988128.0639477,
+    "seen": 1796071792.91823,
+    "ast_hash": "5e900c4c338a993e8b92344b95d20172",
+    "semantic_hash": ""
+  },
+  "src/components/PannelloAgente.tsx": {
+    "mtime": 1796071467.7281003,
+    "seen": 1796071792.9182343,
+    "ast_hash": "bbc8f8a1a85d047357893a8dee431ddd",
+    "semantic_hash": ""
+  },
+  "src/components/Percorso.tsx": {
+    "mtime": 1796071334.7220092,
+    "seen": 1796071792.9182382,
+    "ast_hash": "b0d95ec64c63daa5c3ac6fc6e7687f05",
+    "semantic_hash": ""
+  },
+  "src/components/zip-store.ts": {
+    "mtime": 1796071306.410022,
+    "seen": 1796071792.9182699,
+    "ast_hash": "efb23e05984c20ee53fec8939d660daf",
+    "semantic_hash": ""
+  },
+  "src/lib/agente.ts": {
+    "mtime": 1796070906.5741644,
+    "seen": 1796071792.9182744,
+    "ast_hash": "093fa24086c1304871f25f169ea30675",
+    "semantic_hash": ""
+  },
+  "src/lib/gantt.ts": {
+    "mtime": 1796070762.0688457,
+    "seen": 1796071792.918283,
+    "ast_hash": "c5badeb4d9280298d1388d21a147662c",
+    "semantic_hash": ""
+  },
+  "src/lib/istruzioni.ts": {
+    "mtime": 1796070865.9072568,
+    "seen": 1796071792.9182904,
+    "ast_hash": "06cf79dcec44d2955b5431d2fdcf1626",
+    "semantic_hash": ""
+  },
+  "src/lib/lavoro.ts": {
+    "mtime": 1796070920.0989287,
+    "seen": 1796071792.9182925,
+    "ast_hash": "b1545bf7a9bcdd66ca0573fcd6300ccc",
+    "semantic_hash": ""
+  },
+  "src/lib/passi-citta.ts": {
+    "mtime": 1796070776.2439208,
+    "seen": 1796071792.9183035,
+    "ast_hash": "ebac2b3500c3466de958caff0a15e76c",
+    "semantic_hash": ""
+  },
+  "src/lib/server/grafo-veloce.ts": {
+    "mtime": 1795988445.5962057,
+    "seen": 1796071792.9183257,
+    "ast_hash": "a5bbd4b56e5fba4adbff3beee3858893",
+    "semantic_hash": ""
+  },
+  "agent-kit/prompts/contesto-agente-gantt.md": {
+    "mtime": 1796069710.3580222,
+    "seen": 1796071792.9184556,
+    "ast_hash": "6dba64a4c665d2892a9dcdd38586cb5b",
+    "semantic_hash": ""
+  },
+  "agent-kit/reports/checkpoint-cg-p2.md": {
+    "mtime": 1796071039.158184,
+    "seen": 1796071792.918466,
+    "ast_hash": "a5d10586484db264d9a6b22f7ce619c0",
+    "semantic_hash": ""
+  },
+  "agent-kit/reports/checkpoint-cg-p3.md": {
+    "mtime": 1796071231.3256795,
+    "seen": 1796071792.918468,
+    "ast_hash": "c9675741813e2bc9e79a4b4fa88073ca",
+    "semantic_hash": ""
+  },
+  "agent-kit/reports/checkpoint-cg-p4.md": {
+    "mtime": 1796071676.565148,
+    "seen": 1796071792.9184697,
+    "ast_hash": "829925fa86e99969761e41d4f65a576e",
+    "semantic_hash": ""
+  },
+  "agent-kit/reports/checkpoint-cg-p5.md": {
+    "mtime": 1796070521.8977616,
+    "seen": 1796071792.9184713,
+    "ast_hash": "ff3c6e5f29e2dddb066049fd684c55ab",
+    "semantic_hash": ""
+  },
+  "agent-kit/reports/checkpoint-fg-r12-collegamenti.md": {
+    "mtime": 1795988095.8357468,
+    "seen": 1796071792.918486,
+    "ast_hash": "ecaa39d75722c43bfdc8589cd38edb63",
+    "semantic_hash": ""
+  },
+  "agent-kit/reports/checkpoint-fg-r12-grafo.md": {
+    "mtime": 1795988294.530569,
+    "seen": 1796071792.9184878,
+    "ast_hash": "0972cc20304bd57124f2fa4f1b7ace8b",
+    "semantic_hash": ""
+  },
+  "agent-kit/reports/contratto-p1-contesto-gantt.md": {
+    "mtime": 1796070376.9443066,
+    "seen": 1796071792.9185097,
+    "ast_hash": "b583bb6560519e425adfa37b03808e44",
+    "semantic_hash": ""
+  },
+  "agent-kit/reports/pr-focus-graphify.md": {
+    "mtime": 1795989312.1455655,
+    "seen": 1796071792.9185207,
+    "ast_hash": "8cd2cbff1a60d104a19a66776cc2a579",
+    "semantic_hash": ""
+  },
+  "agent-kit/reports/taskstate-contesto-gantt.md": {
+    "mtime": 1796071677.0605388,
+    "seen": 1796071792.918529,
+    "ast_hash": "94cf2b4abce905228117d1412a9a1c57",
     "semantic_hash": ""
   }
 }

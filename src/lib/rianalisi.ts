@@ -292,17 +292,22 @@ export function applicaRianalisi(c: Citta, nuova: Proposta, abbinamenti: Record<
   const origine = o
     ? c.origine
       ? {
-          ...c.origine,
+          ...senzaScript(c.origine),
           analizzato: o.analizzato, impronta: o.impronta, graphify: o.graphify, deploy: o.deploy, evidenze: o.evidenze,
           ...(o.contenuto ? { contenuto: o.contenuto } : {}),
           ...(o.firma ? { firma: o.firma } : {}),
           ...(o.grafo ? { grafo: o.grafo } : {}),
+          ...(o.script ? { script: o.script } : {}), // script spariti: non restano quelli vecchi
         }
       : o
     : c.origine;
 
   // normalizzaCitta tiene le relazioni solo verso edifici presenti e collegati; il contesto riletto sostituisce il vecchio
-  return normalizzaCitta({ ...c, quartieri, progetti, origine, ...(nuova.contesto ? { contesto: nuova.contesto } : {}) });
+  return normalizzaCitta({
+    ...c, quartieri, progetti, origine,
+    ...(nuova.contesto ? { contesto: nuova.contesto } : {}),
+    ...(nuova.lavoro ? { lavoro: nuova.lavoro } : {}),
+  });
 }
 
 // Dopo "Aiutami a costruire": le tappe restituite perdono `origine`; la si recupera per testo uguale
@@ -335,4 +340,11 @@ export function registraTappeRifiutate(prima: Progetto, dopo: Progetto): Progett
   const { rifiutate: _r, ...resto } = dopo.analisi;
   void _r;
   return { ...dopo, analisi: rifiutate.length ? { ...resto, rifiutate } : resto };
+}
+
+/** Copia di `origine` senza `script`: alla rianalisi gli script vengono solo dalla nuova lettura. */
+function senzaScript<T extends { script?: unknown }>(o: T): T {
+  const r = { ...o };
+  delete r.script;
+  return r;
 }

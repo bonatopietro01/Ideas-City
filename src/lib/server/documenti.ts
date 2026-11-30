@@ -62,6 +62,14 @@ export function fileContesto(rel: string): boolean {
   return nome === "contesto.md" || nome.endsWith(".contesto.md");
 }
 
+/** true per PROGRESSO.md e piano-gantt.json nella sola radice (file di lavoro dell'agente): mai documenti né palazzi. */
+export function fileLavoro(rel: string): boolean {
+  const r = rel.replace(/\\/g, "/").replace(/^\.\//, "");
+  if (r.includes("/")) return false;
+  const nome = r.toLowerCase();
+  return nome === "progresso.md" || nome === "piano-gantt.json";
+}
+
 // ---------- visita ----------
 async function elencaDocumenti(base: string, signal?: AbortSignal): Promise<{ file: string[]; troncato: boolean }> {
   const out: string[] = [];
@@ -88,7 +96,7 @@ async function elencaDocumenti(base: string, signal?: AbortSignal): Promise<{ fi
       if (escluso(figlio)) continue; // anche .obsidian, .trash, graphify-out (ESCLUSIONI)
       if (d.isDirectory()) {
         if (prof + 1 < PROFONDITA_PREFLIGHT) coda.push({ rel: figlio, prof: prof + 1 });
-      } else if (d.isFile() && fileDocumento(figlio) && !fileContesto(figlio)) {
+      } else if (d.isFile() && fileDocumento(figlio) && !fileContesto(figlio) && !fileLavoro(figlio)) {
         out.push(figlio);
       }
     }

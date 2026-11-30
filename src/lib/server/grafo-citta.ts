@@ -7,15 +7,24 @@ import { z } from "zod";
 import {
   contestoAssente, leggiContesto, MAX_BYTES_CONTESTO, nomeFileContesto, promptContesto, verificaConCitta, type InfoContesto,
 } from "@/lib/contesto";
+import {
+  leggiPianoGantt, leggiProgresso, MAX_BYTES_PIANO_GANTT, MAX_BYTES_PROGRESSO, NOME_PIANO_GANTT, NOME_PROGRESSO,
+  pianoGanttAssente, progressoAssente,
+} from "@/lib/lavoro";
+import { scriptValidi } from "@/lib/mondo";
 import { hash36 } from "@/lib/rianalisi";
 import { slug } from "@/lib/parse-vault";
-import type { ContenutoOrigine, ContestoCitta, ErroreContesto, OrigineCartella, Proposta, StatoGrafo, TipoCitta } from "@/lib/types";
+import type { NotiContesto } from "@/lib/contesto";
+import type {
+  ContenutoOrigine, ContestoCitta, ErroreContesto, FileLavoro, LavoroCitta, OrigineCartella, Proposta, StatoGrafo, TipoCitta,
+} from "@/lib/types";
 import { propostaProgetto } from "./analisi-locale";
 import { leggiDocumenti, propostaDocumenti, type GrafoDocumenti, type LinkNL, type NodoNL } from "./documenti";
 import { controllaAnnullato, ErroreProgetto } from "./errori";
 import { conLock, eseguiGraphify, trovaGraphify } from "./graphify";
 import { preparaLayout } from "./grafo-veloce";
 import { chiavePercorso, dentroRadice, firmaOrigine, leggiDentroRadice, type OrigineValida } from "./percorso";
+import { leggiPacchetto } from "./segnali";
 import { FILE_GRAFO, leggiGrafo, preparaProgetto, riassumiCommunity, type ProgettoPreparato } from "./progetto-grafo";
 
 export const SchemaTipoCitta = z.enum(["progetto", "documenti", "attivita"]);
@@ -147,12 +156,42 @@ export async function costruisciGrafoCitta(o: OrigineValida, tipo: TipoCitta, op
 }
 
 /** Legge CONTESTO.md (o <base>.contesto.md) in sola lettura. Assente → dati: contestoAssente(file), impronta null. */
-export async function leggiContestoOrigine(o: Pick<OrigineValida, "base" | "origine" | "nome">): Promise<ContestoCitta> {
+export async function leggiContestoOrigine(o: Pick<OrigineValida, "base" | "origine" | "nome">, noti?: NotiContesto): Promise<ContestoCitta> {
   const file = nomeFileContesto({ tipo: o.origine, nome: o.nome });
   const letto = new Date().toISOString();
   const testo = await leggiDentroRadice(o.base, file, MAX_BYTES_CONTESTO + 1);
   if (testo === null) return { file, impronta: null, letto, dati: contestoAssente(file) };
-  return { file, impronta: sha16(testo), letto, dati: leggiContesto(testo) };
+  return { file, impronta: sha16(testo), letto, dati: leggiContesto(testo, noti) };
+}
+
+/** Un file di lavoro nella radice, in sola lettura con i controlli di leggiDentroRadice (§4.1). Assente → impronta null. */
+async function leggiFileLavoro<T>(base: string, file: string, max: number, leggi: (t: string) => T, assente: () => T): Promise<FileLavoro<T>> {
+  const letto = new Date().toISOString();
+  const testo = await leggiDentroRadice(base, file, max + 1);
+  if (testo === null) return { file, impronta: null, letto, dati: assente() };
+  return { file, impronta: sha16(testo), letto, dati: leggi(testo) };
+}
+
+/** PROGRESSO.md, piano-gantt.json e presenza di AGENTS.md/CLAUDE.md (§4.1). Solo cartelle di progetto; non scrive nulla. */
+export async function leggiLavoroOrigine(o: Pick<OrigineValida, "base" | "origine">, tipo: TipoCitta): Promise<LavoroCitta | undefined> {
+  if (o.origine !== "cartella" || tipo !== "progetto") return undefined;
+  const [progresso, piano, agents, claude] = await Promise.all([
+    leggiFileLavoro(o.base, NOME_PROGRESSO, MAX_BYTES_PROGRESSO, leggiProgresso, progressoAssente),
+    leggiFileLavoro(o.base, NOME_PIANO_GANTT, MAX_BYTES_PIANO_GANTT, leggiPianoGantt, pianoGanttAssente),
+    dentroRadice(o.base, "AGENTS.md"),
+    dentroRadice(o.base, "CLAUDE.md"),
+  ]);
+  return { progresso, piano, presenti: { agents: agents !== null, claude: claude !== null } };
+}
+
+/** Nomi delle dipendenze di package.json (per gli avvisi C15.4) e script validi (origine.script). */
+async function datiPacchetto(base: string): Promise<{ dipendenze: string[]; script: string[] }> {
+  const p = await leggiPacchetto(base);
+  if (!p) return { dipendenze: [], script: [] };
+  return {
+    dipendenze: [...Object.keys(p.info.dipendenze), ...Object.keys(p.info.dipendenzeSviluppo)],
+    script: scriptValidi(p.info.script),
+  };
 }
 
 /** Informazioni per il prompt di contesto: solo nomi, struttura e titoli, mai contenuti (D13). */
@@ -223,21 +262,29 @@ export async function analizzaCitta(
   const adesso = new Date().toISOString();
   const firma = await firmaOrigine(o, tipo, { signal: opz.signal });
   const contenuto = contenutoDi(tipo, o);
-  const contesto = await leggiContestoOrigine(o);
+  let contesto: ContestoCitta;
   let proposta: Proposta;
   let prep: ProgettoPreparato | undefined;
   let doc: GrafoDocumenti | undefined;
+  let lavoro: LavoroCitta | undefined;
 
   if (tipo === "progetto") {
     if (o.origine !== "cartella") throw new ErroreProgetto("tipo-non-supportato", "Un file singolo non può essere una città di progetto.");
     prep = await preparaProgetto(o.base, { signal: opz.signal });
+    const pacchetto = await datiPacchetto(o.base);
+    contesto = await leggiContestoOrigine(o, { dipendenze: pacchetto.dipendenze, file: prep.file.map((f) => f.p) });
+    lavoro = await leggiLavoroOrigine(o, tipo);
     proposta = propostaProgetto(prep, {
       percorso: o.reale, nome: prep.nome || o.nome, impronta: prep.impronta, graphify: prep.graphify,
       file: prep.file, relazioni: prep.relazioni, segnali: prep.segnali, adesso,
     });
     if (o.fileDocumento > 0) doc = await leggiDocumenti(o.base, { signal: opz.signal });
-    proposta.origine = { ...proposta.origine!, contenuto, firma, ...(opz.grafo ? { grafo: opz.grafo } : {}) };
+    proposta.origine = {
+      ...proposta.origine!, contenuto, firma, ...(opz.grafo ? { grafo: opz.grafo } : {}),
+      ...(pacchetto.script.length ? { script: pacchetto.script } : {}),
+    };
   } else {
+    contesto = await leggiContestoOrigine(o);
     doc = await leggiDocumenti(o.base, { signal: opz.signal, ...(o.origine === "file" ? { soloFile: o.nome } : {}) });
     const origine: OrigineCartella = {
       tipo: o.origine, percorso: o.reale, nome: o.nome, analizzato: adesso, contenuto, firma, ...(opz.grafo ? { grafo: opz.grafo } : {}),
@@ -254,25 +301,27 @@ export async function analizzaCitta(
     tipo, nome: nomeCittaPrompt, prep, doc, nomeFile: contesto.file,
     palazzi: proposta.progetti.map((p) => ({ id: p.id, nome: p.nome })),
   });
-  return { ...proposta, tipo, contesto, prompt: promptContesto(info, erroriPerPrompt(contesto, tipo, proposta)) };
+  return { ...proposta, tipo, contesto, ...(lavoro ? { lavoro } : {}), prompt: promptContesto(info, erroriPerPrompt(contesto, tipo, proposta)) };
 }
 
 /**
  * Contesto, prompt e firma senza eseguire Graphify (route /api/progetto/contesto). Per i progetti usa il graph.json
  * esistente se c'è; altrimenti il prompt non elenca palazzi né file.
  */
-export async function contestoPerOrigine(o: OrigineValida, tipo: TipoCitta, opz: { signal?: AbortSignal } = {}): Promise<{ contesto: ContestoCitta; prompt: string; firma: string }> {
+export async function contestoPerOrigine(o: OrigineValida, tipo: TipoCitta, opz: { signal?: AbortSignal } = {}): Promise<{ contesto: ContestoCitta; prompt: string; firma: string; lavoro?: LavoroCitta }> {
   const firma = await firmaOrigine(o, tipo, { signal: opz.signal });
   if (tipo !== "progetto" || (await dentroRadice(o.base, FILE_GRAFO)) !== null) {
     try {
       const p = await analizzaCitta(o, tipo, { signal: opz.signal });
-      return { contesto: p.contesto!, prompt: p.prompt ?? "", firma };
+      return { contesto: p.contesto!, prompt: p.prompt ?? "", firma, ...(p.lavoro ? { lavoro: p.lavoro } : {}) };
     } catch (e) {
       if (!(e instanceof ErroreProgetto) || e.codice === "annullato") throw e;
       // grafo illeggibile o occupato: si ripiega sul prompt senza palazzi
     }
   }
-  const contesto = await leggiContestoOrigine(o);
+  const noti = o.origine === "cartella" ? { dipendenze: (await datiPacchetto(o.base)).dipendenze } : undefined;
+  const contesto = await leggiContestoOrigine(o, noti);
+  const lavoro = await leggiLavoroOrigine(o, tipo);
   const info = infoContesto({ tipo, nome: o.nome, nomeFile: contesto.file, palazzi: [] });
-  return { contesto, prompt: promptContesto(info, erroriPerPrompt(contesto, tipo, { progetti: [] })), firma };
+  return { contesto, prompt: promptContesto(info, erroriPerPrompt(contesto, tipo, { progetti: [] })), firma, ...(lavoro ? { lavoro } : {}) };
 }

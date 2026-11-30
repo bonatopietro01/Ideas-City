@@ -83,7 +83,7 @@ function passiPalazzo(p: Progetto, c: Citta): PassoPiano[] {
   const principali = fileOk(s?.principali);
   const contatori: Partial<Record<OriginePasso, number>> = {};
   const out: PassoPiano[] = [];
-  const aggiungi = (origine: OriginePasso, testo: string, stato: PassoPiano["stato"], file: readonly string[] | undefined, idea?: string) => {
+  const aggiungi = (origine: OriginePasso, testo: string, stato: PassoPiano["stato"], file: readonly string[] | undefined, idea?: string, milestone?: string) => {
     const i = contatori[origine] ?? 0;
     contatori[origine] = i + 1;
     const f = fileOk(file);
@@ -92,6 +92,7 @@ function passiPalazzo(p: Progetto, c: Citta): PassoPiano[] {
       stato, origine, file: f.length ? f : principali,
     };
     if (idea) passo.idea = idea;
+    if (milestone) passo.milestone = milestone;
     out.push(passo);
   };
 
@@ -101,7 +102,7 @@ function passiPalazzo(p: Progetto, c: Citta): PassoPiano[] {
     const attiva = milestoneAttiva(d);
     for (const m of d.milestone) {
       if (m.fatta || !m.palazzo || risolviPalazzo(m.palazzo, c.progetti) !== p.id) continue;
-      aggiungi("milestone", m.titolo, attiva?.id === m.id ? "parziale" : "dafare", undefined);
+      aggiungi("milestone", m.titolo, attiva?.id === m.id ? "parziale" : "dafare", undefined, undefined, m.id);
     }
   }
   if (s) {
@@ -182,6 +183,12 @@ export function pianoCitta(c: Citta): PianoCitta {
       primo.impalcature = impalcature(primo.passi, d && conteggi[ordine[0]] ? conteggi[ordine[0]].aperte : null);
       adesso = ordine[0];
     }
+  }
+
+  // R14 (contratto contesto-gantt §1.5): un palazzo completato non ha piani da implementare né impalcature.
+  for (const id of ordine) {
+    const pp = palazzi[id];
+    if (pp.stato === "fatto") pp.piani = { previsti: pp.piani.previsti, fatti: pp.piani.previsti };
   }
 
   // livello della città e frase (D4, C3.2)

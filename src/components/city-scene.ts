@@ -360,7 +360,7 @@ export function creaScena(host: HTMLElement, citta: Citta, onClick: (id: string)
   }
 
   /** Gru, impalcature, antenna e asta per stile (C11.7): forme di sempre, materiali dello stile. */
-  const ATTREZZI = { legno: { gru: "#8a5a2b", imp: "#9b7653" }, ghiaccio: { gru: "#9fd6ee", imp: "#cfeefa" } } as const;
+  const ATTREZZI = { legno: { gru: "#8a5a2b" }, ghiaccio: { gru: "#9fd6ee" } } as const;
   const ANTENNA: Partial<Record<Stile, string>> = { savana: "#7a5634", polo: "#bfe9fb", cinese: "#e3b23c", russo: "#e3b23c", americano: "#e6e9ec", italiano: "#b08d57" };
 
   function cartello(simbolo: string, colore: string) {
@@ -539,7 +539,7 @@ export function creaScena(host: HTMLElement, citta: Citta, onClick: (id: string)
         if (amp?.facciata === "vetro-specchio") { acceso.emissive.set("#ffffff"); acceso.emissiveMap = acceso.map; acceso.emissiveIntensity = 0.28; } // piani illuminati
         const spento = () => new THREE.MeshLambertMaterial({ map: facciata(def, colore, false, w, stile, forma), ...(vetroso ? { transparent: true, opacity: 0.8 } : {}) });
         const attrezzi = amp?.attrezzi ? ATTREZZI[amp.attrezzi] : null;
-        const y = pilaPiani(kit, corpo, w, dp, { acceso, spento, top }, MOBILE, { tondo: forma === "capanna" || forma === "igloo", coloreImpalcatura: attrezzi?.imp });
+        const y = pilaPiani(kit, corpo, w, dp, { acceso, spento, top }, MOBILE, { tondo: forma === "capanna" || forma === "igloo", stile, geoBox: GEO.cubo });
         altezza = y + (amp ? sagoma(forma, def, corpo, w, piani, y, colore, lv) : 0);
         if (amp) decoriLotto(def, g, w, lv);
         const coloreGru = attrezzi?.gru ?? "#f2b632";
@@ -778,6 +778,7 @@ export function creaScena(host: HTMLElement, citta: Citta, onClick: (id: string)
       coll.dispose();
       monumenti.forEach((m) => m.dispose());
       scene.traverse((o) => {
+        if (o instanceof THREE.InstancedMesh) o.dispose(); // buffer instanceMatrix/instanceColor (impalcature, particolari)
         if (o instanceof THREE.Mesh || o instanceof THREE.Sprite) {
           o.geometry.dispose();
           const lista = (Array.isArray(o.material) ? o.material : [o.material]) as (THREE.Material & { map?: THREE.Texture | null })[];

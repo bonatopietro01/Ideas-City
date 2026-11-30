@@ -105,34 +105,19 @@ export function VistaGrafo({ citta, tipo, daAggiornare, graphify, onAggiorna, on
           </div>
         ) : errore ? (
           <div className="errore-box" role="alert">{errore}</div>
-        ) : url && !completo && sintesi ? (
+        ) : sintesi ? (
           <>
+            {/* Grafo completo in pausa (2026-11-30): si legge male; resta solo la vista per palazzi. */}
             <div className="azioni-riga">
               <span className="sotto">{palazzi.length} palazzi · {sintesi.nodi} nodi · {sintesi.link} collegamenti nel grafo</span>
-              <button className="btn piccolo" type="button" onClick={() => setCompleto(true)}>Grafo completo</button>
             </div>
             <GrafoPalazzi palazzi={palazzi} sintesi={sintesi} />
           </>
-        ) : offline ? (
-          <div className="prerequisiti" role="status"><p>Sei offline: il grafo completo usa vis-network da unpkg.com e senza connessione non si disegna.</p></div>
         ) : url ? (
-          <>
-            {sintesi && (
-              <div className="azioni-riga"><button className="btn piccolo" type="button" onClick={() => setCompleto(false)}>Vista per palazzi</button></div>
-            )}
-            {bloccato && !caricato && (
-              <div className="prerequisiti" role="status">
-                <p>Il browser sembra bloccare il grafo dentro l&apos;app.</p>
-                <div className="azioni-riga"><a className="btn primario" href={url} target="_blank" rel="noopener">Apri in una scheda</a></div>
-              </div>
-            )}
-            <iframe ref={frame} src={url} sandbox="allow-scripts" referrerPolicy="no-referrer" title="Grafo"
-              onLoad={() => { if (!sintesi) { setCaricato(true); setBloccato(false); } }} onError={() => setBloccato(true)} />
-          </>
+          <div className="prerequisiti" role="status"><p>Non riesco a leggere il grafo per palazzi. Prova &quot;Aggiorna dalla cartella&quot;.</p></div>
         ) : (
           <div className="in-corso" role="status"><span className="rotella" aria-hidden="true" /><span>Apro il grafo…</span></div>
         )}
-        <p className="nota">Il grafo completo usa vis-network da unpkg.com: senza connessione non si disegna.</p>
         {FUNZIONI.obsidian && graphify && !assente && (
           <div className="azioni-riga">
             <button className="btn piccolo" type="button" disabled={obsidian?.stato === "lavoro"} onClick={obs}>Esporta per Obsidian</button>

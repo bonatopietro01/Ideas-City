@@ -1,7 +1,7 @@
 // CONTESTO.md: nome del file, lettore, utilità e prompt copiabile (contratto P1 §2). Modulo isomorfo e puro:
 // nessun import di Node, non scrive e non corregge mai il file.
 import type {
-  Citta, CodiceErroreContesto, ContestoLetto, ErroreContesto, MilestoneLetta, PianoCitta, Progetto, TipoCitta,
+  Citta, CodiceErroreContesto, ContestoLetto, ErroreContesto, Livello, MilestoneLetta, PianoCitta, Progetto, TipoCitta,
 } from "./types";
 import { contieneSegreto, escluso } from "./progetto";
 import { slug } from "./parse-vault";
@@ -23,17 +23,67 @@ export function nomeFileContesto(o: { tipo: "cartella" | "file"; nome: string })
 // ---------- errori ----------
 const AVVISI = new Set<CodiceErroreContesto>([
   "frontmatter-riga-non-valida", "sezione-duplicata", "riga-ignorata", "troppe-milestone", "palazzo-sconosciuto", "tipo-diverso",
+  "file-lungo", "sezione-lunga", "ripete-dipendenze", "ripete-struttura", "blocco-codice",
 ]);
+export const RIGHE_CONSIGLIATE_CONTESTO = 200, RIGHE_MAX_CONTESTO = 400;
 
 function err(codice: CodiceErroreContesto, riga: number, messaggio: string): ErroreContesto {
   return { riga, codice, gravita: AVVISI.has(codice) ? "avviso" : "errore", messaggio };
 }
 
-type ChiaveSezione = "obiettivo" | "mvp" | "milestone" | "prossimo passo" | "fuori mvp";
+type ChiaveSezione = "obiettivo" | "mvp" | "milestone" | "prossimo passo" | "fuori mvp" | "vincoli" | "decisioni" | "convenzioni";
 const TITOLI: Record<ChiaveSezione, string> = {
   obiettivo: "Obiettivo", mvp: "MVP", milestone: "Milestone", "prossimo passo": "Prossimo passo", "fuori mvp": "Fuori MVP",
+  vincoli: "Vincoli", decisioni: "Decisioni", convenzioni: "Convenzioni",
 };
-const OBBLIGATORIE: readonly ChiaveSezione[] = ["obiettivo", "mvp", "milestone", "prossimo passo"];
+// "Prossimo passo" è facoltativa (contratto contesto-gantt §3.1): lo stato vive in PROGRESSO.md.
+const OBBLIGATORIE: readonly ChiaveSezione[] = ["obiettivo", "mvp", "milestone"];
+
+/** Dati noti del progetto per gli avvisi C15.4; senza, solo controlli testuali. */
+export interface NotiContesto { dipendenze?: string[]; file?: string[] }
+
+const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const RE_VERSIONE_DIP = /(?:^|[\s`"'(-])(?:@?[\w.-]+\/)?[\w.-]+@\^?~?\d+(?:\.\d+)?|"[@\w./-]+"\s*:\s*"[\^~]?\d+(?:\.\d+)?|(?:^|[\s`-])[@\w./-]+\s+v?\d+\.\d+\.\d+/;
+
+/** Avvisi D2/C15.4 sul testo delle sezioni (titolo compreso). */
+function avvisiSezioni(
+  sezioni: { chiave: string | null; riga: number; righe: { n: number; t: string }[] }[], noti: NotiContesto | undefined, errori: ErroreContesto[],
+): void {
+  const dip = (noti?.dipendenze ?? []).filter((d) => typeof d === "string" && d.trim()).slice(0, 300);
+  const reDip = dip.length ? new RegExp(`(^|[^\\w@/.-])(${dip.map((d) => escRe(d.trim())).join("|")})(?![\\w/-])`, "i") : null;
+  const fileNoti = new Set((noti?.file ?? []).map((f) => String(f).replace(/\\/g, "/").replace(/^\.\//, "").toLowerCase()));
+  for (const s of sezioni) {
+    const piene = s.righe.filter((x) => x.t.trim());
+    if (s.chiave !== "milestone" && piene.length > 40) {
+      errori.push(err("sezione-lunga", s.riga, `Riga ${s.riga}: la sezione ha ${piene.length} righe. Tieni solo ciò che il codice non dice.`));
+    }
+    let conDip = 0, conVer = 0, percorsi = 0, albero = false;
+    for (const { t } of piene) {
+      if (reDip?.test(t)) conDip++;
+      if (RE_VERSIONE_DIP.test(t)) conVer++;
+      if (/[├└]──/.test(t)) albero = true;
+      const p = t.replace(/^\s*[-*]\s+/, "").replace(/[`*]/g, "").trim().split(/\s+/)[0]?.replace(/^\.\//, "").toLowerCase() ?? "";
+      if (p && fileNoti.has(p)) percorsi++;
+    }
+    if (conDip >= 5 || conVer >= 3) {
+      errori.push(err("ripete-dipendenze", s.riga, `Riga ${s.riga}: elenca dipendenze già in package.json: l'agente le legge da lì.`));
+    }
+    if (albero || percorsi >= 8) {
+      errori.push(err("ripete-struttura", s.riga, `Riga ${s.riga}: descrive la struttura delle cartelle, che l'agente vede da solo.`));
+    }
+    // Blocchi ``` di più di 15 righe.
+    let apertura = -1;
+    s.righe.forEach(({ t }, i) => {
+      if (!/^\s*```/.test(t)) return;
+      if (apertura < 0) { apertura = i; return; }
+      if (i - apertura - 1 > 15) {
+        const n = s.righe[apertura].n;
+        errori.push(err("blocco-codice", n, `Riga ${n}: blocco di codice di ${i - apertura - 1} righe. Il codice sta nel progetto, non nel contesto.`));
+      }
+      apertura = -1;
+    });
+  }
+}
 
 const RE_FM = /^([a-z]+):\s*(.*)$/;
 const RE_SEZIONE = /^##\s+(.+?)\s*$/;
@@ -93,7 +143,7 @@ const togliVirgolette = (v: string) => {
 };
 
 /** Lettore puro di CONTESTO.md (§2.2). Restituisce sempre le parti valide; valido = nessun errore di gravità "errore". */
-export function leggiContesto(testo: string): ContestoLetto {
+export function leggiContesto(testo: string, noti?: NotiContesto): ContestoLetto {
   const out = vuoto();
   const errori = out.errori;
   const sorgente = String(testo ?? "").replace(/^﻿/, "");
@@ -102,6 +152,13 @@ export function leggiContesto(testo: string): ContestoLetto {
     return out;
   }
   const righe = sorgente.split(/\r?\n/);
+  const totaleRighe = righe.length && righe[righe.length - 1] === "" ? righe.length - 1 : righe.length;
+  out.righe = totaleRighe;
+  if (totaleRighe > RIGHE_MAX_CONTESTO) {
+    errori.push(err("file-troppo-lungo", 0, `Il file ha ${totaleRighe} righe. Oltre 400 righe: accorcialo prima di usarlo.`));
+  } else if (totaleRighe > RIGHE_CONSIGLIATE_CONTESTO) {
+    errori.push(err("file-lungo", 0, `Il file ha ${totaleRighe} righe: sotto 200 l'agente lo segue meglio. Togli ciò che si ricava dal codice.`));
+  }
 
   // ---------- frontmatter ----------
   let inizioCorpo = 0; // indice 0-based della prima riga del corpo
@@ -143,11 +200,16 @@ export function leggiContesto(testo: string): ContestoLetto {
   // ---------- sezioni ----------
   const sezioni = new Map<ChiaveSezione, { riga: number; righe: { n: number; t: string }[] }>();
   let corrente: { riga: number; righe: { n: number; t: string }[] } | null = null;
+  // Tutte le sezioni, anche sconosciute o ripetute, per gli avvisi C15.4.
+  const tutte: { chiave: string | null; riga: number; righe: { n: number; t: string }[] }[] = [];
+  let grezza: (typeof tutte)[number] | null = null;
   for (let i = inizioCorpo; i < righe.length; i++) {
     const r = righe[i];
     const s = RE_SEZIONE.exec(r);
     if (s) {
       const chiave = s[1].normalize("NFC").trim().toLowerCase() as ChiaveSezione;
+      grezza = { chiave: chiave in TITOLI ? chiave : null, riga: i + 1, righe: [] };
+      tutte.push(grezza);
       if (chiave in TITOLI) {
         if (sezioni.has(chiave)) {
           errori.push(err("sezione-duplicata", i + 1, `Riga ${i + 1}: sezione ripetuta, vale la prima.`));
@@ -160,7 +222,9 @@ export function leggiContesto(testo: string): ContestoLetto {
       continue;
     }
     if (corrente) corrente.righe.push({ n: i + 1, t: r });
+    if (grezza) grezza.righe.push({ n: i + 1, t: r });
   }
+  avvisiSezioni(tutte, noti, errori);
 
   for (const k of OBBLIGATORIE) {
     if (!sezioni.has(k)) errori.push(err("sezione-mancante", 0, `Manca la sezione '## ${TITOLI[k]}'.`));
@@ -175,7 +239,7 @@ export function leggiContesto(testo: string): ContestoLetto {
     if (!t) sezioneVuota(k, sez.riga);
     return t;
   };
-  const elenco = (k: "mvp" | "fuori mvp"): string[] => {
+  const elenco = (k: "mvp" | "fuori mvp" | "vincoli" | "decisioni" | "convenzioni"): string[] => {
     const sez = sezioni.get(k);
     if (!sez) return [];
     const voci: string[] = [];
@@ -220,6 +284,11 @@ export function leggiContesto(testo: string): ContestoLetto {
 
   out.prossimo = testoLibero("prossimo passo");
   out.fuoriMvp = elenco("fuori mvp");
+  for (const k of ["vincoli", "decisioni", "convenzioni"] as const) {
+    if (sezioni.has(k)) out[k] = elenco(k);
+  }
+  // In ordine di riga (0 = intero file, in testa); sort stabile.
+  errori.sort((a, b) => a.riga - b.riga);
 
   out.valido = !errori.some((e) => e.gravita === "errore");
   return out;
@@ -319,6 +388,39 @@ const percorsoOk = (p: string) => sicura(p) && !escluso(unaRiga(p));
 /** Stesso filtro dei percorsi del prompt, per i file dei passi del piano (contratto Focus Graphify §5). */
 export const percorsoSicuro = percorsoOk;
 
+/** Grammatica di CONTESTO.md (contratto contesto-gantt §3.1) e regole C15.2, condivise dai prompt. */
+export function FORMATO_CONTESTO(tipo: TipoCitta, nome: string, palazzo: string): string[] {
+  return [
+    "FORMATO",
+    "---",
+    "aideacity: 1",
+    `tipo: ${tipo}`,
+    `nome: ${nome}`,
+    "---",
+    "## Obiettivo",
+    "(2-4 frasi: a cosa serve e per chi)",
+    "## MVP",
+    "- (le 3-7 cose minime perché sia utilizzabile)",
+    "## Vincoli",
+    "- (facoltativa: limiti tecnici, legali, di budget o di piattaforma che il codice non dice)",
+    "## Decisioni",
+    "- (facoltativa: scelta — motivo; solo quelle non ovvie dal codice)",
+    "## Convenzioni",
+    "- (facoltativa: solo le regole non standard)",
+    "## Milestone",
+    `- [ ] M1 Titolo breve — criterio: come verifico che è fatta — palazzo: ${palazzo}`,
+    "(da 3 a 12 milestone in ordine di esecuzione, piccole e verificabili, focalizzate sull'MVP; \"[x]\" solo se già completata; \"— palazzo: …\" facoltativo)",
+    "## Fuori MVP",
+    "- (idee rimandate; sezione facoltativa)",
+    "",
+    "REGOLE: titoli delle sezioni identici; una milestone per riga; id M1, M2, … senza ripetizioni; usa \"—\" prima di \"criterio:\" e \"palazzo:\".",
+    "Scrivi solo ciò che il codice non dice: scopo, utenti, vincoli, decisioni e motivi, definizione di MVP, convenzioni non standard.",
+    "Non elencare dipendenze, struttura delle cartelle o comandi: l'agente li legge da package.json e dal codice.",
+    "Massimo 200 righe, meglio 60–120.",
+    "Non scrivere il prossimo passo: va in PROGRESSO.md.",
+  ];
+}
+
 /** Prompt deterministico per far scrivere CONTESTO.md a un assistente esterno. Nessun contenuto di file, solo nomi. */
 export function promptContesto(info: InfoContesto, errori?: ErroreContesto[]): string {
   const B = BUDGET_PROMPT_CONTESTO;
@@ -349,25 +451,7 @@ export function promptContesto(info: InfoContesto, errori?: ErroreContesto[]): s
       `Aiutami a scrivere il file ${nomeFile} per "${nome}" (${tipo}). Rispondi SOLO con il contenuto del file, senza spiegazioni.`,
       "L'app AIdeaCity lo legge in modo automatico: rispetta il formato alla lettera.",
       "",
-      "FORMATO",
-      "---",
-      "aideacity: 1",
-      `tipo: ${tipo}`,
-      `nome: ${nome}`,
-      "---",
-      "## Obiettivo",
-      "(2-4 frasi: a cosa serve e per chi)",
-      "## MVP",
-      "- (le 3-7 cose minime perché sia utilizzabile)",
-      "## Milestone",
-      "- [ ] M1 Titolo breve — criterio: come verifico che è fatta — palazzo: <id dall'elenco sotto>",
-      "(da 3 a 12 milestone in ordine di esecuzione, piccole e verificabili, focalizzate sull'MVP; \"[x]\" solo se già completata; \"— palazzo: …\" facoltativo)",
-      "## Prossimo passo",
-      "(una sola azione concreta da fare adesso)",
-      "## Fuori MVP",
-      "- (idee rimandate; sezione facoltativa)",
-      "",
-      "REGOLE: titoli delle sezioni identici; una milestone per riga; id M1, M2, … senza ripetizioni; usa \"—\" prima di \"criterio:\" e \"palazzo:\".",
+      ...FORMATO_CONTESTO(tipo, nome, "<id dall'elenco sotto>"),
     ];
     const info: string[] = [];
     if (cartelle.length) info.push(`Cartelle: ${cartelle.join("; ")}`);
@@ -421,25 +505,7 @@ export function promptPiano(c: Citta, piano: PianoCitta): string {
       `Aiutami a scrivere il file ${nomeFile} per "${nome}" (${tipo}). Rispondi SOLO con il contenuto del file, senza spiegazioni.`,
       "L'app AIdeaCity lo legge in modo automatico: rispetta il formato alla lettera.",
       "",
-      "FORMATO",
-      "---",
-      "aideacity: 1",
-      `tipo: ${tipo}`,
-      `nome: ${nome}`,
-      "---",
-      "## Obiettivo",
-      "(2-4 frasi: a cosa serve e per chi)",
-      "## MVP",
-      "- (le 3-7 cose minime perché sia utilizzabile)",
-      "## Milestone",
-      "- [ ] M1 Titolo breve — criterio: come verifico che è fatta — palazzo: <nome dall'elenco sotto>",
-      "(da 3 a 12 milestone in ordine di esecuzione, piccole e verificabili, focalizzate sull'MVP; \"[x]\" solo se già completata)",
-      "## Prossimo passo",
-      "(una sola azione concreta da fare adesso)",
-      "## Fuori MVP",
-      "- (idee rimandate; sezione facoltativa)",
-      "",
-      "REGOLE: titoli delle sezioni identici; una milestone per riga; id M1, M2, … senza ripetizioni; usa \"—\" prima di \"criterio:\" e \"palazzo:\".",
+      ...FORMATO_CONTESTO(tipo, nome, "<nome dall'elenco sotto>"),
       "Ogni milestone indica il suo palazzo con \"— palazzo: <nome>\", usando i nomi esatti dell'elenco. Segui l'ordine di lavoro e parti dai passi aperti.",
     ];
     const righe: string[] = [];
@@ -471,4 +537,79 @@ export function promptPiano(c: Citta, piano: PianoCitta): string {
   for (const t of tagli) { if (testo.length <= B.caratteri) break; if (t()) testo = componi(); }
   while (testo.length > B.caratteri && palazziMax > 1) { palazziMax--; testo = componi(); }
   return testo.length > B.caratteri ? testo.slice(0, B.caratteri) : testo;
+}
+
+// ---------- differenze contesto ↔ grafo (contratto contesto-gantt §5, C15.5) ----------
+export interface DifferenzeContesto {
+  nuovi: { palazzo: string; nome: string }[];
+  spariti: { milestone: string; palazzo: string }[];
+  livelli: { palazzo: string; nome: string; stima: Livello; contesto: Livello }[];
+  disallineate: { voce: string; milestone: string }[];
+}
+const LACUNA_SPARITO = "Non trovato nell'ultima analisi";
+
+/** Confronto senza stato, deterministico; liste vuote se il contesto non è valido. */
+export function differenzeContesto(c: Citta, piano: PianoCitta): DifferenzeContesto {
+  const out: DifferenzeContesto = { nuovi: [], spariti: [], livelli: [], disallineate: [] };
+  const d = c.contesto?.dati;
+  if (!d?.valido) return out;
+  const risolti = new Set<string>();
+  for (const m of d.milestone) {
+    if (!m.palazzo) continue;
+    const id = risolviPalazzo(m.palazzo, c.progetti);
+    if (id) risolti.add(id);
+    if (m.fatta) continue;
+    const p = id ? c.progetti.find((x) => x.id === id) : undefined;
+    if (!p || p.nascosto || p.lacune.some((l) => l.testo === LACUNA_SPARITO)) out.spariti.push({ milestone: m.id, palazzo: m.palazzo });
+  }
+  const perId = new Map(c.progetti.map((p) => [p.id, p]));
+  for (const id of piano.ordine) {
+    const pp = piano.palazzi[id];
+    const p = perId.get(id);
+    if (!pp || !p) continue;
+    if ((pp.passi.length > 0 || pp.livello.effettivo < 4) && !risolti.has(id)) out.nuovi.push({ palazzo: id, nome: p.nome });
+    if (pp.livello.contesto !== null && Math.abs(pp.livello.contesto - pp.livello.stima) >= 2) {
+      out.livelli.push({ palazzo: id, nome: p.nome, stima: pp.livello.stima, contesto: pp.livello.contesto });
+    }
+  }
+  const aperte = new Set(d.milestone.filter((m) => !m.fatta).map((m) => m.id));
+  for (const v of c.gantt?.voci ?? []) {
+    if (v.stato === "fatto" && v.milestone && aperte.has(v.milestone)) out.disallineate.push({ voce: v.id, milestone: v.milestone });
+  }
+  return out;
+}
+
+export const differenzeVuote = (d: DifferenzeContesto) => !d.nuovi.length && !d.spariti.length && !d.livelli.length && !d.disallineate.length;
+
+/** Prompt per aggiornare solo le righe di CONTESTO.md che il grafo smentisce (C15.5). Budget 6.000 caratteri. */
+export function promptAggiornaContesto(c: Citta, piano: PianoCitta, d: DifferenzeContesto): string {
+  const MAX = 6_000;
+  void piano; // le differenze sono già calcolate dal piano; firma del contratto
+  const nome = sicura(c.nome) ? unaRiga(c.nome).slice(0, 120) : "la mia città";
+  const nomeFile = c.origine ? nomeFileContesto(c.origine) : NOME_CONTESTO;
+  const dati = c.contesto?.dati ?? null;
+  const n0 = parseInt(prossimoIdMilestone(dati).slice(1), 10);
+  const t = (s: string) => (sicura(s) ? unaRiga(s).slice(0, 80) : "");
+  const nuovi = d.nuovi.map((x) => t(x.nome)).filter(Boolean).map((nm, i) => rigaMilestone(`M${n0 + i}`, nm, "da definire", nm));
+  const spariti = d.spariti.filter((x) => t(x.palazzo)).map((x) => `- ${x.milestone}: il palazzo «${t(x.palazzo)}» non c'è più nel grafo`);
+  const livelli = d.livelli.filter((x) => t(x.nome)).map((x) => `- ${t(x.nome)}: il contesto dice livello ${x.contesto}, il codice ${x.stima}`);
+  const voci = d.disallineate.map((x) => `- ${x.milestone}: la voce ${unaRiga(x.voce).slice(0, 80)} del Gantt è fatta, la milestone è aperta`);
+  let limite = 40;
+  const componi = () => {
+    const parti = [
+      `Aggiorna il file ${nomeFile} di "${nome}". Restituisci il file COMPLETO, senza spiegazioni, cambiando solo le righe interessate qui sotto.`,
+      "",
+      "REGOLE DELLE MILESTONE",
+      "- [ ] M1 Titolo breve — criterio: come verifico che è fatta — palazzo: <nome>",
+      "Una milestone per riga; id senza ripetizioni; \"[x]\" solo se il criterio è verificato; non toccare le altre sezioni.",
+    ];
+    if (nuovi.length) parti.push("", "PALAZZI SENZA MILESTONE (aggiungi queste righe in ## Milestone, completa titolo e criterio):", ...nuovi.slice(0, limite));
+    if (spariti.length) parti.push("", "MILESTONE SU PALAZZI CHE NON CI SONO PIÙ (togli la milestone o correggi il palazzo):", ...spariti.slice(0, limite));
+    if (livelli.length) parti.push("", "LIVELLI DA RIVEDERE (segna [x] solo ciò che è davvero fatto):", ...livelli.slice(0, limite));
+    if (voci.length) parti.push("", "VOCI DEL GANTT FATTE CON MILESTONE APERTA (segna [x] se il criterio è verificato):", ...voci.slice(0, limite));
+    return parti.join("\n");
+  };
+  let testo = componi();
+  while (testo.length > MAX && limite > 1) { limite = Math.max(1, Math.floor(limite / 2)); testo = componi(); }
+  return testo.length > MAX ? testo.slice(0, MAX) : testo;
 }

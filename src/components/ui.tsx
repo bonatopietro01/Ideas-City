@@ -71,3 +71,18 @@ export function SceltaAmbito({ valore, onChange }: { valore: Ambito; onChange: (
 export function BadgeAmbito({ ambito }: { ambito: Ambito }) {
   return <span className="badge" style={{ ["--c" as string]: AMBITI[ambito].colore }}>{AMBITI[ambito].nome}</span>;
 }
+
+/** Esito di una copia (role="status"): conferma breve, oppure il testo già selezionato da copiare a mano. */
+export function EsitoCopia({ esito }: { esito: { ok: boolean; testo: string; contenuto: string } | null }) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => { if (esito && !esito.ok) { ref.current?.focus(); ref.current?.select(); } }, [esito]);
+  if (!esito) return null;
+  return (
+    <div className="esito-copia" role="status">
+      <p className={esito.ok ? "ok-box" : "errore-box"}>{esito.testo}</p>
+      {!esito.ok && (
+        <textarea ref={ref} readOnly rows={6} className="testo-da-copiare" aria-label="Testo da copiare a mano" value={esito.contenuto} onFocus={(e) => e.currentTarget.select()} style={{ width: "100%" }} />
+      )}
+    </div>
+  );
+}

@@ -11,7 +11,8 @@ import { nomeFileContesto } from "@/lib/contesto";
 import { monumentoPer } from "@/lib/monumenti";
 import { FUNZIONI, MESSAGGIO_SOLO_CODICE } from "@/lib/funzioni";
 import { controllaAnnullato, ErroreProgetto } from "./errori";
-import { ESTENSIONI_DOCUMENTO, fileContesto, fileDocumento, MAX_BYTES_DOCUMENTO } from "./documenti";
+import { NOME_PIANO_GANTT, NOME_PROGRESSO } from "@/lib/lavoro";
+import { ESTENSIONI_DOCUMENTO, fileContesto, fileDocumento, fileLavoro, MAX_BYTES_DOCUMENTO } from "./documenti";
 
 const WIN = process.platform === "win32";
 
@@ -150,7 +151,7 @@ export async function validaOrigine(input: string, opz: { tipo?: TipoCitta; sign
     if (!nome.includes(".") || !(ESTENSIONI_DOCUMENTO as readonly string[]).includes(est)) {
       throw new ErroreProgetto("tipo-non-supportato", "Si può collegare solo un file .md oppure una cartella.");
     }
-    if (escluso(nome) || fileContesto(nome)) {
+    if (escluso(nome) || fileContesto(nome) || fileLavoro(nome)) {
       throw new ErroreProgetto("tipo-non-supportato", "Questo file non si può collegare (escluso o file di contesto).");
     }
     if (st.size > MAX_BYTES_DOCUMENTO) {
@@ -243,6 +244,8 @@ export async function firmaOrigine(o: OrigineValida, tipo: TipoCitta, opz: { sig
   const righe: string[] = [];
   const fileCtx = o.contesto.file;
   righe.push(await rigaFirma(path.join(o.base, fileCtx), fileCtx));
+  // §4.2: i file di lavoro dell'agente entrano sempre nella firma (assenti → "|assente").
+  if (o.origine === "cartella") for (const n of [NOME_PROGRESSO, NOME_PIANO_GANTT]) righe.push(await rigaFirma(path.join(o.base, n), n));
   if (o.origine === "file") {
     righe.push(await rigaFirma(o.reale, o.nome));
   } else {
@@ -265,7 +268,7 @@ export async function firmaOrigine(o: OrigineValida, tipo: TipoCitta, opz: { sig
         if (d.isDirectory()) {
           if (ESCLUSE.has(d.name.toLowerCase())) continue;
           if (prof + 1 < PROFONDITA_PREFLIGHT) coda.push({ rel: figlio, prof: prof + 1 });
-        } else if (d.isFile() && !escluso(figlio) && !fileContesto(figlio)) {
+        } else if (d.isFile() && !escluso(figlio) && !fileContesto(figlio) && !fileLavoro(figlio)) {
           const rilevante = fileDocumento(figlio) || (tipo === "progetto" && fileDiCodice(figlio));
           if (rilevante) righe.push(await rigaFirma(path.join(o.base, figlio), figlio));
         }
@@ -325,7 +328,7 @@ async function preflight(radice: string, signal?: AbortSignal): Promise<EsitoPre
         if (prof + 1 < PROFONDITA_PREFLIGHT) coda.push({ rel: figlio, prof: prof + 1 });
       } else if (d.isFile() && !escluso(figlio)) {
         if (fileDiCodice(figlio)) fileCodice++;
-        else if (fileDocumento(figlio) && !fileContesto(figlio)) fileDoc++;
+        else if (fileDocumento(figlio) && !fileContesto(figlio) && !fileLavoro(figlio)) fileDoc++;
       }
     }
   }

@@ -1,7 +1,7 @@
 // Chiamate del browser alle route "Nuova città", "Aggiorna dalla cartella", contesto e vista del grafo.
 // Nessun import server. L'AI è disattivata: nessuna chiamata a Claude.
 import type { CodiceErrore } from "@/lib/progetto";
-import type { ContestoCitta, Proposta, TipoCitta } from "@/lib/types";
+import type { ContestoCitta, LavoroCitta, Proposta, TipoCitta } from "@/lib/types";
 
 // ---------- stato dell'app (/api/stato) ----------
 export interface StatoApp {
@@ -55,7 +55,7 @@ export interface EsitoVerifica {
 }
 
 export interface EsitoAggiorna { proposta: Proposta; invariato: boolean; avvisi: string[]; durataMs: number }
-export interface EsitoContesto { contesto: ContestoCitta; prompt: string; firma: string }
+export interface EsitoContesto { contesto: ContestoCitta; prompt: string; firma: string; lavoro?: LavoroCitta }
 export interface SintesiGrafoVista {
   file: Record<string, { nodi: number; grado: number; simboli: string[] }>;
   archi: [string, string, number][];
@@ -137,4 +137,31 @@ export function cartellaDi(o: { tipo?: "cartella" | "file"; percorso: string }):
   if (o.tipo !== "file") return o.percorso;
   const i = Math.max(o.percorso.lastIndexOf("/"), o.percorso.lastIndexOf("\\"));
   return i > 0 ? o.percorso.slice(0, i) : o.percorso;
+}
+
+/** Download di testo o byte nel browser (piano-gantt.json, tabella .md, ZIP dell'agente). */
+export function scaricaFile(nome: string, contenuto: Uint8Array | string, tipo: string): void {
+  const parte: BlobPart = typeof contenuto === "string" ? contenuto : new Uint8Array(contenuto);
+  const url = URL.createObjectURL(new Blob([parte], { type: tipo }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = nome;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+/** Copia negli appunti; restituisce il messaggio da mostrare. */
+/** Copia negli appunti; false se la clipboard manca, rifiuta o non risponde entro 2 s (permesso sospeso). */
+export async function copiaNegliAppunti(testo: string): Promise<boolean> {
+  try {
+    if (!navigator.clipboard?.writeText) return false;
+    const tempo = new Promise<never>((_, no) => setTimeout(() => no(new Error("tempo")), 2000));
+    await Promise.race([navigator.clipboard.writeText(testo), tempo]);
+    return true;
+  } catch { return false; }
+}
+export async function copiaTesto(testo: string, ok = "Copiato."): Promise<string> {
+  return (await copiaNegliAppunti(testo)) ? ok : "Non riesco a copiare: seleziona il testo e copialo a mano.";
 }

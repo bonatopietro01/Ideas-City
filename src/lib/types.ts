@@ -54,7 +54,8 @@ export type CodiceErroreContesto =
   | "file-assente" | "troppo-grande" | "frontmatter-assente" | "frontmatter-non-chiuso" | "frontmatter-riga-non-valida"
   | "versione-non-supportata" | "tipo-non-valido" | "nome-mancante" | "sezione-mancante" | "sezione-duplicata"
   | "sezione-vuota" | "milestone-non-valida" | "milestone-duplicata" | "riga-ignorata" | "troppe-milestone"
-  | "palazzo-sconosciuto" | "tipo-diverso";
+  | "palazzo-sconosciuto" | "tipo-diverso"
+  | "file-lungo" | "file-troppo-lungo" | "sezione-lunga" | "ripete-dipendenze" | "ripete-struttura" | "blocco-codice";
 
 export interface ErroreContesto {
   riga: number; // 1-based; 0 = intero file
@@ -81,6 +82,10 @@ export interface ContestoLetto {
   milestone: MilestoneLetta[];
   prossimo: string;
   fuoriMvp: string[];
+  vincoli?: string[];
+  decisioni?: string[];
+  convenzioni?: string[];
+  righe?: number; // righe totali del file (D2)
   errori: ErroreContesto[];
   valido: boolean; // nessun errore con gravita "errore"
 }
@@ -166,6 +171,7 @@ export interface OrigineCartella {
   contenuto?: ContenutoOrigine;
   firma?: string; // firma veloce della cartella, per l'aggiornamento all'apertura
   grafo?: StatoGrafo;
+  script?: string[]; // nomi degli script di package.json, max 20, /^[\w:.-]{1,40}$/
 }
 
 export interface Progetto {
@@ -205,6 +211,7 @@ export interface PassoPiano {
   origine: OriginePasso;
   file: string[]; // max 5
   idea?: string; // Idea.id quando origine = "idea"
+  milestone?: string; // id "M<n>" quando origine = "milestone"
 }
 export interface LivelloPalazzo {
   stima: Livello;
@@ -249,6 +256,67 @@ export interface Citta {
   contesto?: ContestoCitta;
   idee?: Idea[]; // idee senza palazzo
   modello?: 2; // città creata o rianalizzata con il nuovo modello
+  gantt?: Gantt;
+  lavoro?: LavoroCitta;
+}
+
+// ---------- Gantt (R16) ----------
+export type StatoVoce = "da-fare" | "in-corso" | "fatto" | "da-chiarire";
+export const STATI_VOCE: readonly StatoVoce[] = ["da-fare", "in-corso", "fatto", "da-chiarire"];
+export type CampoVoce = "titolo" | "inizio" | "durata" | "dipende" | "stato" | "note" | "ordine" | "criteri" | "milestone";
+
+export interface VoceGantt {
+  id: string; // "p:<palazzo>", "s:<palazzo>:<chiave>", "u:<nuovoId>"
+  titolo: string; // 1..120
+  madre: string | null; // un solo livello di sotto-voci
+  origine: { tipo: "palazzo" | "passo" | "utente"; palazzo?: string; chiave?: string };
+  inizio: number; // giorni da Gantt.inizio, 0..3650
+  durata: number; // giorni di calendario, 1..365
+  dipende: string[]; // fine→inizio, senza cicli
+  stato: StatoVoce;
+  note: string; // 0..2000
+  ordine: number;
+  criteri: string[]; // max 5 × 200
+  milestone?: string; // "M<n>"
+  proposta?: true;
+  sparita?: true;
+  modificata?: CampoVoce[];
+  statoDa?: "app" | "agente" | "codice";
+}
+export interface Gantt {
+  formato: 1;
+  inizio: string; // YYYY-MM-DD del giorno 0
+  creato: string;
+  aggiornato: string;
+  voci: VoceGantt[]; // max 300
+  rifiutate?: string[];
+  impronta?: string; // impronta di piano-gantt.json già applicata
+  scaricato?: string; // ISO dell'ultimo "Scarica agente"
+  base?: Record<string, StatoVoce>; // stati in piano-gantt.json al download / all'ultima rilettura (IMPORTANTE-1)
+}
+
+// ---------- file di lavoro dell'agente (R18, D1) ----------
+export type CodiceErroreLavoro =
+  | "file-assente" | "troppo-grande" | "frontmatter-assente" | "versione-non-supportata" | "sezione-mancante"
+  | "sezione-vuota" | "riga-ignorata" | "file-lungo" | "json-non-valido" | "formato-non-valido"
+  | "voce-sconosciuta" | "stato-non-valido" | "troppe-voci";
+export interface ErroreLavoro { riga: number; codice: CodiceErroreLavoro; gravita: "errore" | "avviso"; messaggio: string }
+export interface ProgressoLetto {
+  formato: 1;
+  milestone: string | null;
+  voce: string | null;
+  prossimo: string; // max 500
+  checkpoint: { data: string | null; testo: string };
+  bloccanti: string[]; // max 10 × 200
+  errori: ErroreLavoro[];
+  valido: boolean;
+}
+export interface PianoGanttLetto { formato: 1; stati: { id: string; stato: StatoVoce }[]; errori: ErroreLavoro[]; valido: boolean }
+export interface FileLavoro<T> { file: string; impronta: string | null; letto: string; dati: T | null }
+export interface LavoroCitta {
+  progresso: FileLavoro<ProgressoLetto>; // "PROGRESSO.md"
+  piano: FileLavoro<PianoGanttLetto>; // "piano-gantt.json"
+  presenti: { agents: boolean; claude: boolean };
 }
 
 export interface Mondo {
@@ -268,6 +336,7 @@ export interface Proposta {
   tipo?: TipoCitta;
   contesto?: ContestoCitta;
   prompt?: string; // prompt di contesto copiabile, non persistito
+  lavoro?: LavoroCitta;
 }
 
 // Una differenza tra la città e una nuova analisi della stessa cartella
